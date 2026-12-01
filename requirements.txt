@@ -73,4 +73,4 @@ moto[s3]==5.0.28  # in-memory S3 for file storage tests
 # Development Tools
 black==23.12.0
 flake8==6.1.0
-mypy==1.7.1
+mypy==2.4.1
