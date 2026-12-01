@@ -51,7 +51,7 @@ onnxruntime==1.19.2
 opencv-python==4.10.0.84
 
 # Utilities
-python-dotenv==1.0.0
+python-dotenv==1.2.4
 httpx==0.25.2
 aiofiles==23.2.1
 
