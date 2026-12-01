@@ -39,7 +39,7 @@ celery==5.3.4
 # Vector Database and Embeddings
 sentence-transformers==2.7.0
 pinecone-client==2.2.4
-pgvector==0.3.6  # SQLAlchemy VECTOR type for the pgvector store
+pgvector==0.5.1  # SQLAlchemy VECTOR type for the pgvector store
 
 # File Processing
 pypdf2==3.0.1
