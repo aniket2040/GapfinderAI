@@ -1,0 +1,252 @@
+# Build, publish and deploy the backend image.
+#
+#   main branch (after CI passed)  ->  staging     (automatic)
+#   tag v*  (e.g. v1.2.0)          ->  production  (needs approval, see below)
+#   manual run (workflow_dispatch) ->  staging or production, any ref
+#
+# The image goes to GitHub Container Registry (ghcr.io/<owner>/<repo>) and is
+# deployed over SSH with docker-compose.prod.yml. The server keeps its own
+# .env.production (never sent from CI), so no application secret passes through
+# this workflow.
+#
+# One-time setup in GitHub (Settings -> Environments), for "staging" and
+# "production" separately:
+#   Secrets
+#     DEPLOY_HOST         server host name or IP
+#     DEPLOY_USER         SSH user (member of the docker group)
+#     DEPLOY_SSH_KEY      private key for that user (deploy-only key)
+#     DEPLOY_KNOWN_HOSTS  output of `ssh-keyscan -t ed25519 <host>`, checked
+#                         once by a human so the host key is pinned
+#   Variables
+#     DEPLOY_PATH         directory on the server holding .env.production
+#                         (default: /opt/gapfinder)
+#     HEALTH_URL          optional public URL checked after the deploy,
+#                         e.g. https://api.example.com/health/ready
+#   Protection rules
+#     production: enable "Required reviewers" so a person approves each release.
+# On the server: Docker with the compose plugin, and .env.production created
+# from .env.production.example in DEPLOY_PATH.
+#
+# Without DEPLOY_HOST the workflow still builds and publishes the image and
+# skips the deployment steps.
+
+name: Deploy
+
+on:
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
+    branches: [main]
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      environment:
+        description: Target environment
+        type: choice
+        options: [staging, production]
+        default: staging
+      ref:
+        description: Branch, tag or commit to deploy (default is the selected ref)
+        type: string
+        required: false
+
+permissions:
+  contents: read
+
+jobs:
+  plan:
+    name: Plan
+    runs-on: ubuntu-latest
+    # For workflow_run only deploy when CI succeeded on a push to main.
+    if: >-
+      github.event_name != 'workflow_run' ||
+      (github.event.workflow_run.conclusion == 'success' &&
+       github.event.workflow_run.event == 'push')
+    outputs:
+      environment: ${{ steps.plan.outputs.environment }}
+      ref: ${{ steps.plan.outputs.ref }}
+    steps:
+      - id: plan
+        env:
+          EVENT: ${{ github.event_name }}
+          INPUT_ENV: ${{ inputs.environment }}
+          INPUT_REF: ${{ inputs.ref }}
+          RUN_SHA: ${{ github.event.workflow_run.head_sha }}
+        run: |
+          case "$EVENT" in
+            workflow_run)     env_name=staging;    ref="$RUN_SHA" ;;
+            push)             env_name=production; ref="$GITHUB_SHA" ;;
+            workflow_dispatch) env_name="$INPUT_ENV"; ref="${INPUT_REF:-$GITHUB_SHA}" ;;
+          esac
+          echo "environment=$env_name" >> "$GITHUB_OUTPUT"
+          echo "ref=$ref" >> "$GITHUB_OUTPUT"
+          echo "Deploying $ref to $env_name"
+
+  build-and-push:
+    name: Build and push image
+    needs: plan
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    permissions:
+      contents: read
+      packages: write
+    outputs:
+      image: ${{ steps.meta.outputs.image }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.plan.outputs.ref }}
+
+      - name: Compute image name and tags
+        id: meta
+        run: |
+          repo="ghcr.io/${GITHUB_REPOSITORY,,}"
+          sha="$(git rev-parse --short=12 HEAD)"
+          tags="$repo:sha-$sha"
+          if [ "$GITHUB_REF_TYPE" = "tag" ] && [ "${{ github.event_name }}" = "push" ]; then
+            tags="$tags"$'\n'"$repo:$GITHUB_REF_NAME"
+          fi
+          echo "image=$repo:sha-$sha" >> "$GITHUB_OUTPUT"
+          {
+            echo "tags<<EOF"
+            echo "$tags"
+            echo "EOF"
+          } >> "$GITHUB_OUTPUT"
+
+      - uses: docker/setup-buildx-action@v3
+
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: Dockerfile
+          target: runtime
+          push: true
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: |
+            org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+            org.opencontainers.image.revision=${{ needs.plan.outputs.ref }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+  deploy:
+    name: Deploy to ${{ needs.plan.outputs.environment }}
+    needs: [plan, build-and-push]
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    # Pending approval for "production" is configured on the environment.
+    environment:
+      name: ${{ needs.plan.outputs.environment }}
+      url: ${{ vars.HEALTH_URL }}
+    permissions:
+      contents: read
+      packages: read
+    # One deployment per environment at a time; never cancel one half way.
+    concurrency:
+      group: deploy-${{ needs.plan.outputs.environment }}
+      cancel-in-progress: false
+    env:
+      IMAGE: ${{ needs.build-and-push.outputs.image }}
+      DEPLOY_HOST: ${{ secrets.DEPLOY_HOST }}
+      DEPLOY_USER: ${{ secrets.DEPLOY_USER }}
+      DEPLOY_PATH: ${{ vars.DEPLOY_PATH || '/opt/gapfinder' }}
+    steps:
+      - name: Check deployment target
+        id: target
+        run: |
+          if [ -z "$DEPLOY_HOST" ] || [ -z "$DEPLOY_USER" ]; then
+            echo "::warning::DEPLOY_HOST / DEPLOY_USER are not configured for this environment; skipping the deployment."
+            echo "configured=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "configured=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - uses: actions/checkout@v4
+        if: steps.target.outputs.configured == 'true'
+        with:
+          ref: ${{ needs.plan.outputs.ref }}
+
+      - name: Configure SSH
+        if: steps.target.outputs.configured == 'true'
+        env:
+          SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
+          KNOWN_HOSTS: ${{ secrets.DEPLOY_KNOWN_HOSTS }}
+        run: |
+          install -m 700 -d ~/.ssh
+          printf '%s\n' "$SSH_KEY" > ~/.ssh/deploy_key
+          chmod 600 ~/.ssh/deploy_key
+          printf '%s\n' "$KNOWN_HOSTS" > ~/.ssh/known_hosts
+          cat > ~/.ssh/config <<EOF
+          Host deploy-target
+            HostName $DEPLOY_HOST
+            User $DEPLOY_USER
+            IdentityFile ~/.ssh/deploy_key
+            IdentitiesOnly yes
+            StrictHostKeyChecking yes
+            ServerAliveInterval 30
+          EOF
+
+      - name: Upload compose file
+        if: steps.target.outputs.configured == 'true'
+        run: scp docker-compose.prod.yml "deploy-target:$DEPLOY_PATH/docker-compose.prod.yml"
+
+      - name: Deploy
+        if: steps.target.outputs.configured == 'true'
+        env:
+          REGISTRY_USER: ${{ github.actor }}
+          REGISTRY_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          # The token travels over stdin, not on a command line.
+          printf '%s' "$REGISTRY_TOKEN" | ssh deploy-target \
+            "docker login ghcr.io -u '$REGISTRY_USER' --password-stdin"
+
+          ssh deploy-target bash -s -- "$IMAGE" "$DEPLOY_PATH" <<'REMOTE'
+          set -euo pipefail
+          IMAGE="$1"
+          cd "$2"
+          trap 'docker logout ghcr.io >/dev/null 2>&1 || true' EXIT
+
+          [ -f .env.production ] || { echo ".env.production not found in $2" >&2; exit 1; }
+          dc() { docker compose -f docker-compose.prod.yml --env-file .env.production "$@"; }
+
+          PREVIOUS="$(cat .deployed_image 2>/dev/null || true)"
+
+          export GAPFINDER_IMAGE="$IMAGE"
+          dc pull api worker migrate
+          # `migrate` (alembic upgrade head) runs before api and worker start.
+          dc up -d --remove-orphans
+
+          # Wait for the API container health check (up to 5 minutes).
+          for i in $(seq 1 60); do
+            status="$(docker inspect -f '{{if .State.Health}}{{.State.Health.Status}}{{else}}none{{end}}' "$(dc ps -q api)" 2>/dev/null || echo unknown)"
+            echo "api health: $status ($i/60)"
+            [ "$status" = "healthy" ] && break
+            sleep 5
+          done
+
+          if [ "$status" != "healthy" ]; then
+            echo "Deployment of $IMAGE failed its health check." >&2
+            dc logs --tail 100 api migrate >&2 || true
+            if [ -n "$PREVIOUS" ]; then
+              echo "Rolling back to $PREVIOUS (database migrations are not reverted)." >&2
+              export GAPFINDER_IMAGE="$PREVIOUS"
+              dc up -d --remove-orphans
+            fi
+            exit 1
+          fi
+
+          [ -n "$PREVIOUS" ] && echo "$PREVIOUS" > .previous_image
+          echo "$IMAGE" > .deployed_image
+          docker image prune -f >/dev/null 2>&1 || true
+          echo "Deployed $IMAGE"
+          REMOTE
+
+      - name: Public health check
+        if: steps.target.outputs.configured == 'true' && vars.HEALTH_URL != ''
+        run: curl --fail --silent --show-error --retry 10 --retry-delay 6 --retry-all-errors "${{ vars.HEALTH_URL }}"

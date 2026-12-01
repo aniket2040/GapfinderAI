@@ -1,0 +1,76 @@
+# FastAPI and Web Framework
+fastapi==0.104.1
+uvicorn[standard]==0.24.0
+python-multipart==0.0.6
+
+# LangGraph and AI Components
+langgraph==0.0.25
+langchain==0.1.20
+langchain-openai==0.0.8
+langchain-google-genai==1.0.1
+langchain-community==0.0.38
+langsmith>=0.1.0
+
+# Database and ORM
+sqlalchemy==2.0.23
+asyncpg==0.29.0
+alembic==1.13.0
+
+# Data Validation
+# 2.5.x's bundled pydantic.v1 breaks on Python 3.12.4+ (ForwardRef recursive_guard),
+# which makes langchain-core / langgraph unimportable
+pydantic==2.7.4
+pydantic-settings==2.1.0
+# Required by pydantic's EmailStr (auth registration)
+email-validator==2.1.0.post1
+
+# Authentication and Security
+python-jose[cryptography]==3.3.0
+passlib[bcrypt]==1.7.4
+# passlib 1.7.4 fails to hash with bcrypt>=5 (its backend self-test hits the new 72-byte check)
+bcrypt==4.0.1
+python-multipart==0.0.6
+
+# Caching and Task Queue
+redis==5.0.1
+slowapi==0.1.10
+celery==5.3.4
+
+# Vector Database and Embeddings
+sentence-transformers==2.7.0
+pinecone-client==2.2.4
+pgvector==0.3.6  # SQLAlchemy VECTOR type for the pgvector store
+
+# File Processing
+pypdf2==3.0.1
+python-docx==1.1.0
+pdfplumber==0.10.3
+# OCR for scanned PDFs (RapidOCR runs PaddleOCR PP-OCR models on ONNX Runtime; numpy stays 1.x)
+rapidocr-onnxruntime==1.4.4
+onnxruntime==1.19.2
+opencv-python==4.10.0.84
+
+# Utilities
+python-dotenv==1.0.0
+httpx==0.25.2
+aiofiles==23.2.1
+
+# Object Storage (S3 / MinIO)
+boto3==1.34.162
+
+# Logging and metrics
+python-json-logger==2.0.7
+prometheus-client==0.20.0
+
+# Testing
+pytest==7.4.3
+pytest-asyncio==0.21.1
+pytest-cov==4.1.0
+httpx==0.25.2
+aiosqlite==0.22.1  # in-memory SQLite for auth integration tests
+moto[s3]==5.0.28  # in-memory S3 for file storage tests
+
+# Development Tools
+black==23.12.0
+flake8==6.1.0
+mypy==1.7.1

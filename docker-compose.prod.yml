@@ -1,0 +1,192 @@
+# GapFinder AI - production stack (API, Celery worker, PostgreSQL + pgvector, Redis).
+#
+# The development stack in docker-compose.yml is separate and unchanged; this file
+# does not publish database or Redis ports and has no admin UIs.
+#
+# Usage:
+#   cp .env.production.example .env.production      # then fill in the secrets
+#   docker compose -f docker-compose.prod.yml --env-file .env.production build
+#   docker compose -f docker-compose.prod.yml --env-file .env.production up -d
+#
+# `--env-file` supplies the ${VARIABLES} used below. Variables written as
+# ${NAME:?message} are required: compose refuses to start without them, so no
+# secret has a default in this file.
+#
+# Passwords are placed inside connection URLs, so use URL-safe values
+# (for example `openssl rand -hex 32`).
+#
+# TLS: the API listens on plain HTTP and is bound to 127.0.0.1 by default.
+# Put a reverse proxy or load balancer in front for HTTPS, and set
+# FORWARDED_ALLOW_IPS to its address.
+
+x-app-environment: &app-environment
+  ENVIRONMENT: production
+  DEBUG: "false"
+
+  # Database and Redis (hosts are the compose service names)
+  DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER:-gapfinder}:${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB:-gapfinder}
+  DATABASE_POOL_SIZE: ${DATABASE_POOL_SIZE:-20}
+  DATABASE_MAX_OVERFLOW: ${DATABASE_MAX_OVERFLOW:-10}
+  REDIS_URL: redis://:${REDIS_PASSWORD:?Set REDIS_PASSWORD}@redis:6379/0
+  CELERY_BROKER_URL: redis://:${REDIS_PASSWORD}@redis:6379/0
+  CELERY_RESULT_BACKEND: redis://:${REDIS_PASSWORD}@redis:6379/0
+  # Rate limit counters shared by every API worker process
+  RATE_LIMIT_STORAGE_URI: redis://:${REDIS_PASSWORD}@redis:6379/1
+
+  # Security
+  SECRET_KEY: ${SECRET_KEY:?Set SECRET_KEY}
+  CORS_ALLOWED_ORIGINS: ${CORS_ALLOWED_ORIGINS:?Set CORS_ALLOWED_ORIGINS to the frontend origin(s)}
+  HTTPS_REDIRECT_ENABLED: ${HTTPS_REDIRECT_ENABLED:-true}
+  METRICS_AUTH_TOKEN: ${METRICS_AUTH_TOKEN:-}
+  FORWARDED_ALLOW_IPS: ${FORWARDED_ALLOW_IPS:-127.0.0.1}
+
+  # LLM and embeddings
+  LLM_PROVIDER: ${LLM_PROVIDER:-gemini}
+  LLM_MODEL: ${LLM_MODEL:-gemini-3.5-flash}
+  GEMINI_API_KEY: ${GEMINI_API_KEY:-}
+  OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+  EMBEDDING_PROVIDER: ${EMBEDDING_PROVIDER:-}
+  EMBEDDING_MODEL: ${EMBEDDING_MODEL:-gemini-embedding-001}
+  EMBEDDING_DIMENSION: ${EMBEDDING_DIMENSION:-768}
+  VECTOR_DB_TYPE: ${VECTOR_DB_TYPE:-pgvector}
+
+  # File storage: "local" uses the shared uploads volume, "s3"/"minio" use a bucket
+  STORAGE_BACKEND: ${STORAGE_BACKEND:-local}
+  UPLOAD_DIRECTORY: /app/storage/uploads
+  S3_ENDPOINT_URL: ${S3_ENDPOINT_URL:-}
+  S3_ACCESS_KEY: ${S3_ACCESS_KEY:-}
+  S3_SECRET_KEY: ${S3_SECRET_KEY:-}
+  S3_BUCKET_NAME: ${S3_BUCKET_NAME:-gapfinder-uploads}
+  S3_REGION: ${S3_REGION:-us-east-1}
+
+x-app-service: &app-service
+  image: ${GAPFINDER_IMAGE:-gapfinder-api:latest}
+  build:
+    context: .
+    dockerfile: Dockerfile
+    target: runtime
+  restart: unless-stopped
+  environment:
+    <<: *app-environment
+  volumes:
+    - uploads_data:/app/storage/uploads
+    - model_cache:/app/.cache/huggingface
+  networks:
+    - gapfinder-net
+  logging:
+    driver: json-file
+    options:
+      max-size: "10m"
+      max-file: "5"
+
+services:
+  postgres:
+    # PostgreSQL 16 with the pgvector extension (needed by migration 0002)
+    image: pgvector/pgvector:pg16
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-gapfinder}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD}
+      POSTGRES_DB: ${POSTGRES_DB:-gapfinder}
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    networks:
+      - gapfinder-net
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 20s
+
+  redis:
+    image: redis:7-alpine
+    restart: unless-stopped
+    command:
+      - redis-server
+      - --appendonly
+      - "yes"
+      - --requirepass
+      - ${REDIS_PASSWORD:?Set REDIS_PASSWORD}
+    environment:
+      # redis-cli reads the password from here for the health check
+      REDISCLI_AUTH: ${REDIS_PASSWORD}
+    volumes:
+      - redis_data:/data
+    networks:
+      - gapfinder-net
+    healthcheck:
+      test: ["CMD-SHELL", "redis-cli ping | grep -q PONG"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  # One-shot job: applies Alembic migrations, then exits. The API and worker
+  # start only after it finishes successfully.
+  migrate:
+    <<: *app-service
+    restart: "no"
+    command: ["alembic", "upgrade", "head"]
+    healthcheck:
+      disable: true
+    volumes: []
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  api:
+    <<: *app-service
+    ports:
+      # Loopback by default; set API_BIND=0.0.0.0 only if nothing else fronts it
+      - "${API_BIND:-127.0.0.1}:${API_PORT:-8000}:8000"
+    environment:
+      <<: *app-environment
+      WEB_CONCURRENCY: ${WEB_CONCURRENCY:-4}
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=4)"
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 60s
+
+  worker:
+    <<: *app-service
+    command:
+      - celery
+      - -A
+      - backend.workers.celery_app
+      - worker
+      - --loglevel=info
+      - -Q
+      - default,documents,quiz,analysis,plans
+    # The image health check probes the API port, which a worker does not serve.
+    healthcheck:
+      disable: true
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
+
+volumes:
+  postgres_data:
+  redis_data:
+  uploads_data:
+  model_cache:
+
+networks:
+  gapfinder-net:
+    driver: bridge

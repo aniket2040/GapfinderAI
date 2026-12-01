@@ -1,0 +1,48 @@
+# Keep the build context small and keep secrets out of the image.
+
+# Secrets and local configuration (never copy into an image)
+.env
+.env.*
+!.env.example
+!.env.production.example
+
+# VCS and editor
+.git
+.gitignore
+.kiro
+.vscode
+.idea
+
+# Python artifacts and virtualenvs
+venv
+env
+**/__pycache__
+**/*.py[cod]
+.pytest_cache
+.mypy_cache
+.hypothesis
+.coverage
+htmlcov
+*.egg-info
+
+# Database backups (user data) and deployment scripts run on the host
+backups
+scripts
+
+# Tests, docs and other non-runtime files
+tests
+docs
+frontend
+frontend-sdk
+storage
+*.md
+*.log
+*.txt
+!requirements.txt
+validate_setup.py
+_audit_openapi.py
+
+# Docker files themselves
+Dockerfile
+docker-compose*.yml
+.dockerignore
