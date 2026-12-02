@@ -79,8 +79,8 @@ dmypy.json
 backups/
 
 # Storage
-storage/
-uploads/
+/storage/
+/uploads/
 
 # Docker
 *.pid
@@ -92,7 +92,7 @@ Thumbs.db
 .kiro/
 
 # Local runtime data
-storage/
+/storage/
 node_modules/
 frontend/dist/
 frontend-sdk/dist/

@@ -151,7 +151,7 @@ jobs:
 
       - name: Trivy (fixable HIGH and CRITICAL)
         continue-on-error: ${{ vars.SECURITY_AUDIT_BLOCKING != 'true' }}
-        uses: aquasecurity/trivy-action@0.28.0
+        uses: aquasecurity/trivy-action@57a97c7e7821a5776cebc9bb87c984fa69cba8f1 # v0.35.0
         with:
           image-ref: gapfinder-api:scan
           format: table
@@ -162,7 +162,7 @@ jobs:
 
       - name: Trivy (SARIF for the Security tab)
         if: always()
-        uses: aquasecurity/trivy-action@0.28.0
+        uses: aquasecurity/trivy-action@57a97c7e7821a5776cebc9bb87c984fa69cba8f1 # v0.35.0
         with:
           image-ref: gapfinder-api:scan
           format: sarif

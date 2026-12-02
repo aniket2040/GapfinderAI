@@ -1,0 +1,14 @@
+title = "GapFinder gitleaks config"
+
+[extend]
+useDefault = true
+
+[allowlist]
+description = "Fake credentials used as test fixtures, and an empty example placeholder"
+paths = [
+  '''^tests/''',
+]
+regexTarget = "match"
+regexes = [
+  '''OPENAI_API_KEY=\s''',
+]
