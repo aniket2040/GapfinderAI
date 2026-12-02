@@ -118,7 +118,7 @@ describe("per-call timeoutMs", () => {
 
     const pending = client.health({ timeoutMs: 500 }).catch((e: unknown) => e);
     await vi.advanceTimersByTimeAsync(499);
-    const init = fetchMock.mock.calls[0]?.[1] as RequestInit;
+    const init = (fetchMock.mock.calls[0] as unknown as [string, RequestInit])[1];
     expect(init.signal?.aborted).toBe(false);
 
     await vi.advanceTimersByTimeAsync(1);
@@ -139,7 +139,7 @@ describe("per-call timeoutMs", () => {
     const result = await client.health({ timeoutMs: 500 });
     expect(result).toEqual({ status: "ok" });
 
-    const init = fetchMock.mock.calls[0]?.[1] as unknown as RequestInit;
+    const init = (fetchMock.mock.calls[0] as unknown as [string, RequestInit])[1];
     await vi.advanceTimersByTimeAsync(1000);
     expect(init.signal?.aborted).toBe(false);
     expect(vi.getTimerCount()).toBe(0);
@@ -180,7 +180,7 @@ describe("timeoutMs omitted", () => {
 
     expect(result).toEqual({ status: "ok" });
     expect(vi.getTimerCount()).toBe(0);
-    const init = fetchMock.mock.calls[0]?.[1] as unknown as RequestInit;
+    const init = (fetchMock.mock.calls[0] as unknown as [string, RequestInit])[1];
     expect(init.signal?.aborted).toBe(false);
   });
 
@@ -197,7 +197,7 @@ describe("timeoutMs omitted", () => {
 
     const pending = client.health();
     await vi.advanceTimersByTimeAsync(10 * 60 * 1000);
-    const init = fetchMock.mock.calls[0]?.[1] as unknown as RequestInit;
+    const init = (fetchMock.mock.calls[0] as unknown as [string, RequestInit])[1];
     expect(init.signal?.aborted).toBe(false);
 
     release?.();
