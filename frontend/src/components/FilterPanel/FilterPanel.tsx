@@ -12,6 +12,9 @@
  *  - start later than end shows a field error on the end date and disables apply, so
  *    the previously applied filter stays in effect (Req 11.3);
  *  - decode drops invalid address values and the panel shows a notice (Req 11.9).
+ *
+ * Presentation uses the shared field, choice, toolbar and button classes (Req 19.7);
+ * the visual layout lives in components.css.
  */
 import { useEffect, useId, useState } from "react";
 import { useSearchParams } from "react-router-dom";
@@ -29,12 +32,14 @@ import {
 } from "../../logic/filters/filterCodec";
 import { sortTopicsByLabel, topicLabel } from "../../logic/format/sort";
 import { listSorted, registryKey, remove, type TopicEntry, type TopicRegistryState } from "../../stores/topicRegistry";
+import { buttonClassName } from "../Button";
 import { FieldError, fieldErrorProps } from "../FieldError";
 import { ManualTopicForm } from "../ManualTopicForm";
+import { Notice } from "../Notice";
 import { useAddressFilters, withoutFilterKeys } from "./useAddressFilters";
 
 export const EMPTY_REGISTRY_MESSAGE =
-  "Topics appear after the first quiz results or can be added by id.";
+  "Topics appear after your materials finish processing.";
 export const COMPLETED_ONLY_NOTE =
   "The server does not yet produce completed attempts, so turning this on can return no data.";
 export const DROPPED_FILTERS_NOTICE = "Some address filters were ignored.";
@@ -133,33 +138,41 @@ export function FilterPanel({
   }
 
   return (
-    <section aria-label="Filters" data-testid="filter-panel">
+    <section aria-label="Filters" data-testid="filter-panel" className="card filter-panel">
       {droppedKeys.length > 0 ? (
-        <p role="status" data-testid="filter-dropped-notice">
+        <Notice variant="warning" role="status" data-testid="filter-dropped-notice">
           {DROPPED_FILTERS_NOTICE}
-        </p>
+        </Notice>
       ) : null}
 
       {hideTopicSelection ? null : (
-        <fieldset data-testid="filter-topics">
-          <legend>Topics</legend>
+        <fieldset data-testid="filter-topics" className="fieldset filter-panel__topics">
+          <legend className="fieldset__legend">Topics</legend>
           {topicRows.length === 0 ? (
-            <p data-testid="filter-empty-registry">{EMPTY_REGISTRY_MESSAGE}</p>
+            <p data-testid="filter-empty-registry" className="field__description">
+              {EMPTY_REGISTRY_MESSAGE}
+            </p>
           ) : (
-            <ul style={{ listStyle: "none", margin: 0, padding: 0 }}>
+            <ul className="filter-panel__topic-list">
               {topicRows.map((entry) => {
                 const controlId = `${baseId}-topic-${registryKey(entry.id)}`;
                 return (
-                  <li key={registryKey(entry.id)}>
+                  <li key={registryKey(entry.id)} className="choice filter-panel__topic">
                     <input
                       id={controlId}
                       type="checkbox"
                       checked={selectedKeys.has(registryKey(entry.id))}
                       onChange={(e) => toggleTopic(entry.id, e.target.checked)}
                     />
-                    <label htmlFor={controlId}>{topicLabel(entry)}</label>
+                    <label htmlFor={controlId} className="filter-panel__topic-label">
+                      {topicLabel(entry)}
+                    </label>
                     {entry.source === "manual" ? (
-                      <button type="button" onClick={() => removeFromRegistry(entry.id)}>
+                      <button
+                        type="button"
+                        className={buttonClassName({ variant: "quiet" })}
+                        onClick={() => removeFromRegistry(entry.id)}
+                      >
                         {`Remove ${topicLabel(entry)}`}
                       </button>
                     ) : null}
@@ -169,7 +182,7 @@ export function FilterPanel({
             </ul>
           )}
           {capMessage !== null ? (
-            <p role="alert" data-testid="filter-cap-message">
+            <p role="alert" data-testid="filter-cap-message" className="field__error">
               {capMessage}
             </p>
           ) : null}
@@ -181,53 +194,78 @@ export function FilterPanel({
               onCancel={() => setShowManualForm(false)}
             />
           ) : (
-            <button type="button" onClick={() => setShowManualForm(true)}>
-              Add topic by id
-            </button>
+            <div className="action-cluster">
+              <button
+                type="button"
+                className={buttonClassName({ variant: "secondary" })}
+                onClick={() => setShowManualForm(true)}
+              >
+                Add topic by id
+              </button>
+            </div>
           )}
         </fieldset>
       )}
 
-      <div>
-        <label htmlFor={sinceId}>Start date</label>
-        <input
-          id={sinceId}
-          type="date"
-          value={draft.since ?? ""}
-          onChange={(e) => setDate("since", e.target.value)}
-        />
+      <div className="filter-panel__dates">
+        <div className="field">
+          <label htmlFor={sinceId} className="field__label">
+            Start date
+          </label>
+          <input
+            id={sinceId}
+            type="date"
+            className="input"
+            value={draft.since ?? ""}
+            onChange={(e) => setDate("since", e.target.value)}
+          />
+        </div>
+        <div className="field">
+          <label htmlFor={untilId} className="field__label">
+            End date
+          </label>
+          <input
+            id={untilId}
+            type="date"
+            className="input"
+            value={draft.until ?? ""}
+            onChange={(e) => setDate("until", e.target.value)}
+            {...fieldErrorProps(untilId, endDateError)}
+          />
+          <FieldError controlId={untilId} message={endDateError} />
+        </div>
       </div>
-      <div>
-        <label htmlFor={untilId}>End date</label>
-        <input
-          id={untilId}
-          type="date"
-          value={draft.until ?? ""}
-          onChange={(e) => setDate("until", e.target.value)}
-          {...fieldErrorProps(untilId, endDateError)}
-        />
-        <FieldError controlId={untilId} message={endDateError} />
-      </div>
-      <div>
-        <input
-          id={completedId}
-          type="checkbox"
-          checked={draft.completedOnly}
-          aria-describedby={noteId}
-          onChange={(e) => setDraft((current) => ({ ...current, completedOnly: e.target.checked }))}
-        />
-        <label htmlFor={completedId}>Completed attempts only</label>
-        <p id={noteId} data-testid="filter-completed-note">
+      <div className="field">
+        <div className="choice">
+          <input
+            id={completedId}
+            type="checkbox"
+            checked={draft.completedOnly}
+            aria-describedby={noteId}
+            onChange={(e) => setDraft((current) => ({ ...current, completedOnly: e.target.checked }))}
+          />
+          <label htmlFor={completedId} className="filter-panel__topic-label">
+            Completed attempts only
+          </label>
+        </div>
+        <p id={noteId} data-testid="filter-completed-note" className="field__description">
           {COMPLETED_ONLY_NOTE}
         </p>
       </div>
 
-      <button type="button" onClick={handleApply} disabled={!canApply}>
-        Apply filters
-      </button>
-      <button type="button" onClick={handleClear}>
-        Clear filters
-      </button>
+      <div className="action-cluster">
+        <button
+          type="button"
+          className={buttonClassName({ variant: "primary" })}
+          onClick={handleApply}
+          disabled={!canApply}
+        >
+          Apply filters
+        </button>
+        <button type="button" className={buttonClassName({ variant: "secondary" })} onClick={handleClear}>
+          Clear filters
+        </button>
+      </div>
     </section>
   );
 }

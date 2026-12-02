@@ -225,8 +225,16 @@ describe("Quiz_Player: start and resume", () => {
     expect(screen.queryByTestId("quiz-resume-notice")).not.toBeInTheDocument();
     expect(questionHeading()).toBe("Question 1 of 3");
     expect(screen.getByTestId("quiz-question-text")).toHaveTextContent("Capital of France?");
-    expect(screen.getByText("geo.pdf")).toBeInTheDocument();
     expect(progress()).toBe("0 of 3 answered");
+
+    // The player keeps the question, answer choices, sources and action in one focused surface.
+    const surface = screen.getByTestId("quiz-answer-form");
+    expect(surface).toHaveClass("card", "quiz-player__question-surface");
+    expect(within(surface).getByLabelText("A. Paris").closest("label")).toHaveClass("quiz-player__answer-choice");
+    expect(within(surface).getByRole("button", { name: "Submit answer" })).toHaveClass("btn--primary");
+    const sources = within(surface).getByText("Sources (1)").closest("details");
+    expect(sources).not.toHaveAttribute("open");
+    expect(within(sources as HTMLElement).getByText("geo.pdf")).toBeInTheDocument();
   });
 
   it("shows the resume notice and opens the first unanswered question (200)", async () => {
@@ -251,7 +259,10 @@ describe("Quiz_Player: start and resume", () => {
     expect(screen.getByTestId("quiz-resume-notice")).toHaveTextContent("Resuming your earlier attempt");
     const summary = screen.getByTestId("quiz-summary");
     expect(summary).toHaveTextContent("You answered 3 of 3 questions.");
-    expect(within(summary).getByRole("link", { name: "View your gap report" })).toHaveAttribute("href", "/gaps");
+    expect(within(summary).getByRole("link", { name: "Review gaps" })).toHaveAttribute("href", "/gaps");
+    expect(within(summary).getByRole("link", { name: "Return to dashboard" })).toHaveAttribute("href", "/dashboard");
+    expect(within(summary).getByRole("link", { name: "Review gaps" })).toHaveClass("btn--primary");
+    expect(within(summary).getByRole("link", { name: "Return to dashboard" })).toHaveClass("btn--secondary");
     expect(screen.queryByTestId("quiz-answer-form")).not.toBeInTheDocument();
   });
 });

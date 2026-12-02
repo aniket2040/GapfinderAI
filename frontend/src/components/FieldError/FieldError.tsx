@@ -41,7 +41,7 @@ export interface FieldErrorProps {
 export function FieldError({ controlId, message }: FieldErrorProps) {
   if (!message) return null;
   return (
-    <p id={fieldErrorId(controlId)} data-testid={`field-error-${controlId}`} style={{ color: "#8a1c1c", margin: "0.25rem 0 0" }}>
+    <p id={fieldErrorId(controlId)} data-testid={`field-error-${controlId}`} className="field__error">
       {message}
     </p>
   );

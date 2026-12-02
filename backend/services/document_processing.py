@@ -48,6 +48,7 @@ from backend.infrastructure.vector_store import (
     VectorStoreError,
 )
 from backend.models.document import ContentChunk, Document, UploadStatus
+from backend.services.topic_bootstrap import ensure_document_topic
 
 logger = get_logger(__name__)
 
@@ -214,6 +215,7 @@ class DocumentProcessingService:
         ]
         session.add_all(rows)
         await session.flush()
+        await ensure_document_topic(session, document, rows)
 
         try:
             await self._vector_store.upsert(

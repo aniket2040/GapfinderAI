@@ -1,9 +1,10 @@
 /**
  * Labelled text input with its field error, shared by the sign-in and registration forms
- * (Req 17.2, 17.3). The label is a real `<label>` bound to the input.
+ * (Req 17.2, 17.3, 19.7). The label is a real `<label>` bound to the input and sits above it.
  */
 import { forwardRef, type InputHTMLAttributes } from "react";
 
+import { cx } from "../../components/classNames";
 import { FieldError, fieldErrorProps } from "../../components/FieldError";
 
 export interface AuthTextFieldProps
@@ -18,12 +19,12 @@ export interface AuthTextFieldProps
 }
 
 export const AuthTextField = forwardRef<HTMLInputElement, AuthTextFieldProps>(function AuthTextField(
-  { id, label, value, onValueChange, error, hintId, ...rest },
+  { id, label, value, onValueChange, error, hintId, className, ...rest },
   ref,
 ) {
   return (
-    <div style={{ marginBottom: "0.75rem" }}>
-      <label htmlFor={id} style={{ display: "block", marginBottom: "0.25rem" }}>
+    <div className="field">
+      <label htmlFor={id} className="field__label">
         {label}
       </label>
       <input
@@ -32,7 +33,7 @@ export const AuthTextField = forwardRef<HTMLInputElement, AuthTextFieldProps>(fu
         id={id}
         value={value}
         onChange={(event) => onValueChange(event.target.value)}
-        style={{ width: "100%", maxWidth: "24rem", boxSizing: "border-box" }}
+        className={cx("input", className)}
         {...fieldErrorProps(id, error, hintId)}
       />
       <FieldError controlId={id} message={error} />

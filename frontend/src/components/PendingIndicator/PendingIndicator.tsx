@@ -2,7 +2,8 @@
  * Pending_Indicator (Req 5.1, 5.2). Render it while a request is in progress; it is
  * a `role="status"` node, so screen readers also learn that work is running.
  * For a Slow_Call, pass `slowCall` to show the "can take up to a minute" message
- * next to the indicator.
+ * next to the indicator. The spinner turns through a CSS animation, which the global
+ * reduced-motion rule stops (Req 19.11).
  */
 export const SLOW_CALL_MESSAGE = "This can take up to a minute.";
 
@@ -17,21 +18,23 @@ export interface PendingIndicatorProps {
 
 export function PendingIndicator({ label = "Loading", slowCall = false, slowCallMessage }: PendingIndicatorProps) {
   return (
-    <div role="status" data-testid="pending-indicator" style={{ display: "flex", alignItems: "center", gap: "0.5rem" }}>
-      <svg width="20" height="20" viewBox="0 0 20 20" aria-hidden="true" focusable="false">
-        <circle cx="10" cy="10" r="8" fill="none" stroke="#595959" strokeWidth="2" strokeDasharray="35 15">
-          <animateTransform
-            attributeName="transform"
-            type="rotate"
-            from="0 10 10"
-            to="360 10 10"
-            dur="1s"
-            repeatCount="indefinite"
-          />
-        </circle>
+    <div role="status" data-testid="pending-indicator" className="pending-indicator">
+      <svg
+        className="pending-indicator__spinner"
+        width="20"
+        height="20"
+        viewBox="0 0 20 20"
+        aria-hidden="true"
+        focusable="false"
+      >
+        <circle cx="10" cy="10" r="8" fill="none" strokeWidth="2" strokeDasharray="35 15" />
       </svg>
-      <span>{label}…</span>
-      {slowCall ? <span data-testid="slow-call-message">{slowCallMessage ?? SLOW_CALL_MESSAGE}</span> : null}
+      <span className="pending-indicator__label">{label}…</span>
+      {slowCall ? (
+        <span data-testid="slow-call-message" className="pending-indicator__slow">
+          {slowCallMessage ?? SLOW_CALL_MESSAGE}
+        </span>
+      ) : null}
     </div>
   );
 }

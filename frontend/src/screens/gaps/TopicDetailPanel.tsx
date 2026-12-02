@@ -1,17 +1,20 @@
 /**
  * Topic detail of the Gap_Report_View (Req 10.7, 10.10, 10.12, 10.13, 7.1).
  *
- * Requests `GET /api/gaps/topics/{topic_id}` when it is shown and renders the misconceptions,
- * recommendations, cross-topic patterns and conceptual gaps of the topic. Each of the four
- * lists shows "None found" when it is empty. Every entry of `warnings` is a separate notice.
- * The response is handed to `onResponse` so the screen can update the Topic_Registry.
+ * Requests `GET /api/gaps/topics/{topic_id}` when it is shown and presents the detail in
+ * responsive, independently-scannable sections. Every list preserves the explicit empty state
+ * required by the report contract.
  */
 import { useEffect, useId, type ReactNode } from "react";
 import type { TopicGapResponse } from "@gapfinder/api-client";
 
+import { buttonClassName } from "../../components/Button";
 import { Citations } from "../../components/Citations";
 import { LevelBadge } from "../../components/LevelBadge";
+import { Notice } from "../../components/Notice";
 import { PendingIndicator } from "../../components/PendingIndicator";
+import { SectionCard } from "../../components/Card";
+import { Skeleton } from "../../components/Skeleton";
 import {
   cacheSourceLabel,
   formatScoreOrNone,
@@ -44,13 +47,16 @@ interface SectionProps {
   children: ReactNode;
 }
 
-function Section({ title, empty, testId, children }: SectionProps) {
-  const headingId = useId();
+/**
+ * The sections sit inside the labelled topic detail region. They are deliberately not labelled
+ * themselves: "Recommendations" also names a region of the report above, and two regions with the
+ * same name make landmark navigation ambiguous.
+ */
+function DetailSection({ title, empty, testId, children }: SectionProps) {
   return (
-    <section aria-labelledby={headingId} data-testid={testId}>
-      <h4 id={headingId}>{title}</h4>
-      {empty ? <p>{NONE_FOUND_TEXT}</p> : children}
-    </section>
+    <SectionCard title={title} headingLevel={3} data-testid={testId} className="topic-detail__section">
+      {empty ? <p className="topic-detail__empty">{NONE_FOUND_TEXT}</p> : children}
+    </SectionCard>
   );
 }
 
@@ -85,13 +91,19 @@ export function TopicDetailPanel({ topicId, topicName, onClose, onResponse, onCl
   const gaps = data === null ? [] : parseConceptualGaps(data.conceptual_gaps);
 
   return (
-    <section aria-labelledby={headingId} data-testid="topic-detail">
-      <h3 id={headingId} tabIndex={-1}>{`Topic detail: ${title}`}</h3>
-      <button type="button" onClick={onClose}>
-        Close topic detail
-      </button>
+    <section aria-labelledby={headingId} data-testid="topic-detail" className="topic-detail stack stack--lg">
+      <header className="topic-detail__header">
+        <div>
+          <p className="topic-detail__eyebrow">Topic analysis</p>
+          <h2 id={headingId} tabIndex={-1}>{`Topic detail: ${title}`}</h2>
+        </div>
+        <button type="button" className={buttonClassName({ variant: "quiet" })} onClick={onClose}>
+          Close topic detail
+        </button>
+      </header>
 
       {request.pending ? <PendingIndicator label="Loading topic detail" /> : null}
+      {request.pending && data === null ? <Skeleton variant="block" /> : null}
       <GapRequestFailure
         request={{ ...request, retry: retryAndAdopt }}
         onClearTopics={onClearTopics}
@@ -99,68 +111,84 @@ export function TopicDetailPanel({ topicId, topicName, onClose, onResponse, onCl
       />
 
       {data !== null && detail !== null ? (
-        <div>
-          <p>
-            <LevelBadge level={detail.level} />
-            {` ${formatScoreOrNone(detail.scorePct)}`}
-          </p>
-          <p data-testid="topic-detail-cache">{cacheSourceLabel(data.cache?.source)}</p>
+        <>
+          <div className="topic-detail__summary card">
+            <div className="topic-detail__summary-primary">
+              <LevelBadge level={detail.level} />
+              <strong>{formatScoreOrNone(detail.scorePct)}</strong>
+            </div>
+            <span data-testid="topic-detail-cache" className="topic-detail__cache">{cacheSourceLabel(data.cache?.source)}</span>
+          </div>
 
-          {(data.warnings ?? []).map((warning, index) => (
-            <p key={index} role="status" data-testid="topic-detail-warning">
-              {warning}
-            </p>
-          ))}
-
-          <Section title="Misconceptions" empty={misconceptions.length === 0} testId="topic-detail-misconceptions">
-            <ul>
-              {misconceptions.map((m, index) => (
-                <li key={index} data-testid="topic-detail-misconception">
-                  <p>{m.description}</p>
-                  {m.severity !== null ? <p>{`Severity: ${m.severity}`}</p> : null}
-                  {m.correction !== null && m.correction !== "" ? <p>{`Correction: ${m.correction}`}</p> : null}
-                  <Citations citations={m.citations} />
-                </li>
+          {(data.warnings ?? []).length > 0 ? (
+            <div className="topic-detail__warnings">
+              {(data.warnings ?? []).map((warning, index) => (
+                <Notice key={index} variant="warning" role="status" title="Topic warning" data-testid="topic-detail-warning">
+                  {warning}
+                </Notice>
               ))}
-            </ul>
-          </Section>
+            </div>
+          ) : null}
 
-          <Section title="Recommendations" empty={recommendations.length === 0} testId="topic-detail-recommendations">
-            <ul>
-              {recommendations.map((r) => (
-                <li key={r.key} data-testid="topic-detail-recommendation">
-                  <strong>{r.title}</strong>
-                  {` (${r.priority} priority)`}
-                  {r.description !== "" ? <p>{r.description}</p> : null}
-                  {r.reason !== "" ? <p>{`Why: ${r.reason}`}</p> : null}
-                  <Citations citations={r.citations} />
-                </li>
-              ))}
-            </ul>
-          </Section>
+          <div className="topic-detail__sections">
+            <DetailSection title="Misconceptions" empty={misconceptions.length === 0} testId="topic-detail-misconceptions">
+              <ul className="data-list topic-detail__list">
+                {misconceptions.map((m, index) => (
+                  <li key={index} data-testid="topic-detail-misconception" className="data-list__row topic-detail__item">
+                    <div className="data-list__main">
+                      <span className="data-list__primary">{m.description}</span>
+                      {m.severity !== null ? <span className="topic-detail__severity">{`Severity: ${m.severity}`}</span> : null}
+                      {m.correction !== null && m.correction !== "" ? <p className="data-list__meta">{`Correction: ${m.correction}`}</p> : null}
+                      <Citations citations={m.citations} />
+                    </div>
+                  </li>
+                ))}
+              </ul>
+            </DetailSection>
 
-          <Section title="Cross-topic patterns" empty={patterns.length === 0} testId="topic-detail-patterns">
-            <ul>
-              {patterns.map((p, index) => (
-                <li key={index} data-testid="topic-detail-pattern">
-                  {p.description}
-                  {p.topicNames.length > 0 ? ` Topics: ${p.topicNames.join(", ")}.` : null}
-                </li>
-              ))}
-            </ul>
-          </Section>
+            <DetailSection title="Recommendations" empty={recommendations.length === 0} testId="topic-detail-recommendations">
+              <ol className="data-list topic-detail__list">
+                {recommendations.map((r) => (
+                  <li key={r.key} data-testid="topic-detail-recommendation" className="data-list__row topic-detail__item">
+                    <div className="data-list__main">
+                      <span className="topic-detail__priority">{`${r.priority} priority`}</span>
+                      <strong className="data-list__primary">{r.title}</strong>
+                      {r.description !== "" ? <p className="topic-detail__copy">{r.description}</p> : null}
+                      {r.reason !== "" ? <p className="data-list__meta">{`Why: ${r.reason}`}</p> : null}
+                      <Citations citations={r.citations} />
+                    </div>
+                  </li>
+                ))}
+              </ol>
+            </DetailSection>
 
-          <Section title="Conceptual gaps" empty={gaps.length === 0} testId="topic-detail-gaps">
-            <ul>
-              {gaps.map((g, index) => (
-                <li key={index} data-testid="topic-detail-gap">
-                  <p>{g.description}</p>
-                  {g.explanation !== null && g.explanation !== "" ? <p>{g.explanation}</p> : null}
-                </li>
-              ))}
-            </ul>
-          </Section>
-        </div>
+            <DetailSection title="Cross-topic patterns" empty={patterns.length === 0} testId="topic-detail-patterns">
+              <ul className="data-list topic-detail__list">
+                {patterns.map((p, index) => (
+                  <li key={index} data-testid="topic-detail-pattern" className="data-list__row topic-detail__item">
+                    <div className="data-list__main">
+                      <span className="data-list__primary">{p.description}</span>
+                      {p.topicNames.length > 0 ? <span className="data-list__meta">{`Topics: ${p.topicNames.join(", ")}.`}</span> : null}
+                    </div>
+                  </li>
+                ))}
+              </ul>
+            </DetailSection>
+
+            <DetailSection title="Conceptual gaps" empty={gaps.length === 0} testId="topic-detail-gaps">
+              <ul className="data-list topic-detail__list">
+                {gaps.map((g, index) => (
+                  <li key={index} data-testid="topic-detail-gap" className="data-list__row topic-detail__item">
+                    <div className="data-list__main">
+                      <span className="data-list__primary">{g.description}</span>
+                      {g.explanation !== null && g.explanation !== "" ? <p className="data-list__meta">{g.explanation}</p> : null}
+                    </div>
+                  </li>
+                ))}
+              </ul>
+            </DetailSection>
+          </div>
+        </>
       ) : null}
     </section>
   );

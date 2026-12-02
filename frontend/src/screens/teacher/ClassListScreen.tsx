@@ -1,22 +1,20 @@
 /**
  * Class_Manager class list and create-class form (Req 15.1, 15.2, 15.3, 15.10, 15.11).
  *
- * - The list is requested in pages of up to 50 classes and shown ordered by name,
- *   case-insensitive, with name, description, student count and creation date. The total
- *   class count and the previous and next page controls sit under it.
- * - The create-class form validates the trimmed name (1 to 200 characters) and the
- *   description (at most 2000 characters) before it sends anything.
- * - `CLASS_NAME_TAKEN` is turned into an outcome inside the request function, so the
- *   message appears next to the name field and the entered values stay. Every other
- *   failure goes through `useRequest` and `ErrorBanner`.
- * - After a successful create the form is cleared and the list is requested again.
+ * The screen preserves the existing class-list, validation and request semantics while composing
+ * them with the shared responsive presentation primitives.
  */
 import { useEffect, useId, useRef, useState, type FormEvent } from "react";
 import { Link } from "react-router-dom";
 import type { ClassInfo, ClassListResponse } from "@gapfinder/api-client";
 
+import { Button, buttonClassName } from "../../components/Button";
+import { Card } from "../../components/Card";
+import { EmptyState } from "../../components/EmptyState";
 import { ErrorBanner } from "../../components/ErrorBanner";
 import { FieldError, fieldErrorProps } from "../../components/FieldError";
+import { Notice } from "../../components/Notice";
+import { PageHeader } from "../../components/PageHeader";
 import { PendingIndicator } from "../../components/PendingIndicator";
 import { formatLocalDate } from "../../logic/format/dates";
 import { sortByKeyCaseInsensitive } from "../../logic/format/sort";
@@ -59,7 +57,6 @@ export function ClassListScreen() {
   const [createdName, setCreatedName] = useState<string | null>(null);
   const nameRef = useRef<HTMLInputElement>(null);
   const descriptionRef = useRef<HTMLTextAreaElement>(null);
-  // The body of the last valid submit. The request function reads it, so a retry resends it.
   const bodyRef = useRef<CreateBody | null>(null);
 
   const list = useRequest<ClassListResponse>(LIST_KEY, (signal) =>
@@ -96,7 +93,6 @@ export function ClassListScreen() {
       nameRef.current?.focus();
       return;
     }
-    // Req 15.11: clear the form and show the new class in the list.
     setName("");
     setDescription("");
     setLocalErrors({});
@@ -125,97 +121,121 @@ export function ClassListScreen() {
   const serverErrors = create.error?.kind === "field" ? create.error.fieldErrors : {};
   const nameError = localErrors.name ?? (nameTaken ? CLASS_NAME_TAKEN_MESSAGE : undefined) ?? serverErrors.name;
   const descriptionError = localErrors.description ?? serverErrors.description;
-
   const page = list.data;
   const classes = page === null ? [] : sortByKeyCaseInsensitive(page.classes, (item) => item.name);
 
   return (
-    <section aria-labelledby={`${baseId}-heading`} data-testid="class-list-screen">
-      <h1 id={`${baseId}-heading`} tabIndex={-1}>
-        Classes
-      </h1>
+    <section className="page-shell page-shell--wide teacher-class-screen stack stack--lg" aria-labelledby={`${baseId}-heading`} data-testid="class-list-screen">
+      <PageHeader
+        eyebrow="Teacher workspace"
+        title="Classes"
+        titleProps={{ id: `${baseId}-heading`, tabIndex: -1 }}
+        description="Create classes, enroll students and review group progress."
+        actions={<a className={buttonClassName({ variant: "primary" })} href="#create-class">Create a class</a>}
+      />
 
-      <form onSubmit={handleSubmit} noValidate aria-label="Create a class" data-testid="create-class-form">
-        <h2>Create a class</h2>
-        <div>
-          <label htmlFor={nameId}>Class name</label>
-          <input
-            id={nameId}
-            ref={nameRef}
-            type="text"
-            value={name}
-            autoComplete="off"
-            onChange={(e) => setName(e.target.value)}
-            {...fieldErrorProps(nameId, nameError)}
-          />
-          <FieldError controlId={nameId} message={nameError} />
+      <Card as="section" className="teacher-class-form" id="create-class" aria-labelledby={`${baseId}-create-heading`}>
+        <div className="teacher-class-form__header">
+          <div>
+            <h2 id={`${baseId}-create-heading`}>Create a class</h2>
+            <p>Set a clear name now. You can add students after the class is created.</p>
+          </div>
         </div>
-        <div>
-          <label htmlFor={descriptionId}>Description (optional)</label>
-          <textarea
-            id={descriptionId}
-            ref={descriptionRef}
-            rows={3}
-            value={description}
-            onChange={(e) => setDescription(e.target.value)}
-            {...fieldErrorProps(descriptionId, descriptionError)}
-          />
-          <p style={{ margin: 0 }}>{`${description.length} of ${MAX_CLASS_DESCRIPTION_LENGTH} characters`}</p>
-          <FieldError controlId={descriptionId} message={descriptionError} />
-        </div>
-        <button type="submit" disabled={create.submitDisabled}>
-          Create class
-        </button>
-        {create.pending ? <PendingIndicator label="Creating class" /> : null}
-        <ErrorBanner
-          error={create.error}
-          onRetry={() => void create.retry().then(apply)}
-          retryDisabled={create.pending}
-        />
-        {createdName !== null ? (
-          <p role="status" data-testid="class-created">{`Class "${createdName}" was created.`}</p>
-        ) : null}
-      </form>
+        <form onSubmit={handleSubmit} noValidate aria-label="Create a class" data-testid="create-class-form" className="teacher-class-form__body">
+          <div className="field">
+            <label className="field__label" htmlFor={nameId}>Class name</label>
+            <input
+              id={nameId}
+              ref={nameRef}
+              className="input"
+              type="text"
+              value={name}
+              autoComplete="off"
+              onChange={(e) => setName(e.target.value)}
+              {...fieldErrorProps(nameId, nameError)}
+            />
+            <FieldError controlId={nameId} message={nameError} />
+          </div>
+          <div className="field">
+            <label className="field__label" htmlFor={descriptionId}>Description (optional)</label>
+            <textarea
+              id={descriptionId}
+              ref={descriptionRef}
+              className="textarea"
+              rows={3}
+              value={description}
+              onChange={(e) => setDescription(e.target.value)}
+              {...fieldErrorProps(descriptionId, descriptionError)}
+            />
+            <p className="field__description">{`${description.length} of ${MAX_CLASS_DESCRIPTION_LENGTH} characters`}</p>
+            <FieldError controlId={descriptionId} message={descriptionError} />
+          </div>
+          <div className="action-cluster teacher-class-form__actions">
+            <Button type="submit" disabled={create.submitDisabled}>Create class</Button>
+            {create.pending ? <PendingIndicator label="Creating class" /> : null}
+          </div>
+          <ErrorBanner error={create.error} onRetry={() => void create.retry().then(apply)} retryDisabled={create.pending} />
+          {createdName !== null ? (
+            <Notice variant="success" title="Class created" role="status" data-testid="class-created">
+              {`Class "${createdName}" was created. You can enroll students from its class page.`}
+            </Notice>
+          ) : null}
+        </form>
+      </Card>
 
-      <section aria-label="Your classes" data-testid="class-list">
-        <h2>Your classes</h2>
+      <Card as="section" className="teacher-class-list" aria-labelledby={`${baseId}-list-heading`} data-testid="class-list">
+        <div className="teacher-class-list__header">
+          <div>
+            <h2 id={`${baseId}-list-heading`}>Your classes</h2>
+            <p>Open a class to add students or review its analytics.</p>
+          </div>
+          {page !== null ? <p className="teacher-class-list__total">{`Total classes: ${page.total}`}</p> : null}
+        </div>
         {list.pending ? <PendingIndicator label="Loading classes" /> : null}
         <ErrorBanner error={list.error} onRetry={() => void list.retry()} retryDisabled={list.pending} />
         {page !== null ? (
           <>
             {classes.length === 0 ? (
-              <p data-testid="class-list-empty">You have no classes on this page yet.</p>
+              <EmptyState
+                title="No classes yet"
+                description="Create a class to begin enrolling students and viewing group progress."
+                headingLevel={3}
+                primaryAction={<a className={buttonClassName({ variant: "primary" })} href="#create-class">Create a class</a>}
+                data-testid="class-list-empty"
+              />
             ) : (
-              <table aria-label="Classes ordered by name">
-                <thead>
-                  <tr>
-                    <th scope="col">Name</th>
-                    <th scope="col">Description</th>
-                    <th scope="col">Students</th>
-                    <th scope="col">Created</th>
-                    <th scope="col">Actions</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {classes.map((item) => (
-                    <tr key={item.id} data-testid="class-row">
-                      <th scope="row">
-                        <Link to={`/classes/${item.id}`} state={{ className: item.name }}>
-                          {item.name}
-                        </Link>
-                      </th>
-                      <td>{item.description ?? ""}</td>
-                      <td>{item.student_count}</td>
-                      <td>{item.created_at ? formatLocalDate(item.created_at) : "Not available"}</td>
-                      <td>
-                        <Link to={`/classes/${item.id}/analytics`} aria-label={`Analytics for ${item.name}`}>
-                          Analytics
-                        </Link>
-                      </td>
+              <div className="table-wrap" role="region" aria-label="Classes ordered by name">
+                <table className="data-table data-table--stacked" aria-label="Classes ordered by name">
+                  <caption className="visually-hidden">Classes ordered by name</caption>
+                  <thead>
+                    <tr>
+                      <th scope="col">Name</th>
+                      <th scope="col">Description</th>
+                      <th scope="col">Students</th>
+                      <th scope="col">Created</th>
+                      <th scope="col">Actions</th>
                     </tr>
-                  ))}
-                </tbody>
-              </table>
+                  </thead>
+                  <tbody>
+                    {classes.map((item) => (
+                      <tr key={item.id} data-testid="class-row">
+                        <th scope="row" data-label="Name">
+                          <Link to={`/classes/${item.id}`} state={{ className: item.name }}>{item.name}</Link>
+                        </th>
+                        <td data-label="Description">{item.description ?? "No description"}</td>
+                        <td className="data-table__numeric" data-label="Students">{item.student_count}</td>
+                        <td data-label="Created">{item.created_at ? formatLocalDate(item.created_at) : "Not available"}</td>
+                        <td className="data-table__actions" data-label="Actions">
+                          <div className="action-cluster">
+                            <Link to={`/classes/${item.id}`} state={{ className: item.name }} className={buttonClassName({ variant: "secondary", size: "compact" })}>Open class</Link>
+                            <Link to={`/classes/${item.id}/analytics`} className={buttonClassName({ variant: "quiet", size: "compact" })} aria-label={`Analytics for ${item.name}`}>Analytics</Link>
+                          </div>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
             )}
             <PageControls
               noun="classes"
@@ -228,7 +248,7 @@ export function ClassListScreen() {
             />
           </>
         ) : null}
-      </section>
+      </Card>
     </section>
   );
 }

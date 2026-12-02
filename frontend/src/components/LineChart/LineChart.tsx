@@ -3,11 +3,14 @@
  *
  * One point per attempt in chronological order, an optional horizontal
  * reference line, and a text summary rendered next to the SVG so the data is
- * available as text too. All non-text chart elements use colors with at least
- * 3:1 contrast against the white chart background, and all text at least
- * 4.5:1. Fewer than 2 points shows the available point (if any) and a note.
+ * available as text too. Colors, stroke widths of the chrome and type sizes come
+ * from the `.line-chart*` classes in components.css, which use the design tokens
+ * (all non-text chart elements at least 3:1 and all text at least 4.5:1 against
+ * the white chart surface). Only the computed geometry (coordinates, path data,
+ * viewBox) stays in the markup. Fewer than 2 points shows the available point
+ * (if any) and a note.
  *
- * Requirements: 14.6, 14.7, 14.8, 17.8
+ * Requirements: 14.6, 14.7, 14.8, 17.8, 19.8
  */
 import { useId } from "react";
 import type { ScorePoint } from "@gapfinder/api-client";
@@ -23,15 +26,20 @@ export interface LineChartProps {
   label: string;
 }
 
-/** Colors on a white background. Contrast ratios: see comments. */
+/**
+ * Reference values of the chart palette on a white background. The rendered colors come from
+ * the CSS tokens (`--color-action`, `--color-danger`, `--color-text-muted`,
+ * `--color-border-strong`, `--color-text`); these constants document the same palette for
+ * consumers that need literal values.
+ */
 export const CHART_COLORS = {
   background: "#ffffff",
-  line: "#1d4ed8", // 6.7:1
-  point: "#1d4ed8", // 6.7:1
-  reference: "#b91c1c", // 6.5:1
-  axis: "#595959", // 7.0:1
-  grid: "#767676", // 4.5:1 (axis tick marks)
-  text: "#1f2937", // 14.7:1
+  line: "#191918", // --color-action, 17.6:1
+  point: "#191918", // --color-action, 17.6:1
+  reference: "#a33131", // --color-danger, 6.9:1
+  axis: "#66645f", // --color-text-muted, 5.9:1
+  grid: "#8f8d86", // --color-border-strong, 3.3:1 (axis tick marks)
+  text: "#191918", // --color-text, 17.6:1
 } as const;
 
 export const MIN_POINTS_NOTE = "At least 2 attempts are needed to show a trend.";
@@ -101,13 +109,13 @@ export function LineChart({ points, referenceValue, label }: LineChartProps) {
   const path = coords.map((c, i) => `${i === 0 ? "M" : "L"}${c.x.toFixed(1)} ${c.y.toFixed(1)}`).join(" ");
 
   return (
-    <figure style={{ margin: 0 }} data-testid="line-chart">
+    <figure className="line-chart" data-testid="line-chart">
       <svg
         role="img"
         aria-labelledby={`${titleId} ${descId}`}
         viewBox={`0 0 ${WIDTH} ${HEIGHT}`}
         width="100%"
-        style={{ maxWidth: WIDTH, height: "auto", background: CHART_COLORS.background, display: "block" }}
+        className="line-chart__svg"
       >
         <title id={titleId}>{label}</title>
         <desc id={descId}>{summary}</desc>
@@ -119,16 +127,14 @@ export function LineChart({ points, referenceValue, label }: LineChartProps) {
               x2={MARGIN.left}
               y1={yFor(t)}
               y2={yFor(t)}
-              stroke={CHART_COLORS.grid}
-              strokeWidth={1}
+              className="line-chart__tick"
             />
             <text
               x={MARGIN.left - 8}
               y={yFor(t)}
               textAnchor="end"
               dominantBaseline="middle"
-              fontSize={12}
-              fill={CHART_COLORS.text}
+              className="line-chart__text"
             >
               {t}%
             </text>
@@ -139,16 +145,14 @@ export function LineChart({ points, referenceValue, label }: LineChartProps) {
           x2={MARGIN.left}
           y1={MARGIN.top}
           y2={MARGIN.top + PLOT_H}
-          stroke={CHART_COLORS.axis}
-          strokeWidth={1}
+          className="line-chart__axis"
         />
         <line
           x1={MARGIN.left}
           x2={MARGIN.left + PLOT_W}
           y1={MARGIN.top + PLOT_H}
           y2={MARGIN.top + PLOT_H}
-          stroke={CHART_COLORS.axis}
-          strokeWidth={1}
+          className="line-chart__axis"
         />
 
         {hasReference && (
@@ -158,48 +162,41 @@ export function LineChart({ points, referenceValue, label }: LineChartProps) {
               x2={MARGIN.left + PLOT_W}
               y1={yFor(referenceValue)}
               y2={yFor(referenceValue)}
-              stroke={CHART_COLORS.reference}
-              strokeWidth={2}
-              strokeDasharray="6 4"
+              className="line-chart__reference"
             />
             <text
               x={MARGIN.left + PLOT_W}
               y={yFor(referenceValue) - 4}
               textAnchor="end"
-              fontSize={12}
-              fill={CHART_COLORS.reference}
+              className="line-chart__text line-chart__reference-label"
             >
               Target {formatPercentOneDecimal(referenceValue)}
             </text>
           </g>
         )}
 
-        {count >= 2 && (
-          <path d={path} fill="none" stroke={CHART_COLORS.line} strokeWidth={2} data-testid="line-chart-path" />
-        )}
+        {count >= 2 && <path d={path} className="line-chart__line" data-testid="line-chart-path" />}
         {coords.map((c) => (
           <circle
             key={`${c.p.attempt_id}-${c.p.at}`}
             cx={c.x}
             cy={c.y}
             r={4}
-            fill={CHART_COLORS.point}
-            stroke={CHART_COLORS.background}
-            strokeWidth={1}
+            className="line-chart__point"
             data-testid="line-chart-point"
           />
         ))}
       </svg>
 
-      <figcaption>
-        <p style={{ margin: "0.5rem 0 0", color: CHART_COLORS.text }}>{summary}</p>
+      <figcaption className="line-chart__caption">
+        <p className="line-chart__summary">{summary}</p>
         {count < 2 && (
-          <p role="note" style={{ margin: "0.25rem 0 0", color: CHART_COLORS.text }}>
+          <p role="note" className="line-chart__note">
             {MIN_POINTS_NOTE}
           </p>
         )}
         {count > 0 && (
-          <ol aria-label={`${label} scores by attempt`} style={{ margin: "0.25rem 0 0", color: CHART_COLORS.text }}>
+          <ol aria-label={`${label} scores by attempt`} className="line-chart__scores">
             {sorted.map((p) => (
               <li key={`${p.attempt_id}-${p.at}`}>
                 {formatLocalDate(p.at)}: {formatPercentOneDecimal(p.score_pct)}

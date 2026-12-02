@@ -2,7 +2,7 @@
  * "Not found" screen for a resource addressed by id in the screen address (Req 4.7).
  * Shown in place of the screen content, with a link to the list screen of that resource type.
  */
-import { Link } from "react-router-dom";
+import { RouteState } from "./RouteState";
 
 export type NotFoundResourceType = "quiz" | "attempt" | "plan" | "assistantSession" | "class";
 
@@ -33,14 +33,13 @@ export interface NotFoundScreenProps {
 export function NotFoundScreen({ resourceType, listPath }: NotFoundScreenProps) {
   const info = NOT_FOUND_RESOURCES[resourceType];
   return (
-    <section data-testid="not-found-screen" data-resource-type={resourceType}>
-      <h1 tabIndex={-1}>Not found</h1>
-      <p>
-        This {info.label} was not found. It may have been removed, or the address may be wrong.
-      </p>
-      <p>
-        <Link to={listPath ?? info.listPath}>{info.listLabel}</Link>
-      </p>
-    </section>
+    <RouteState
+      title="Not found"
+      action={{ to: listPath ?? info.listPath, label: info.listLabel }}
+      data-testid="not-found-screen"
+      data-resource-type={resourceType}
+    >
+      This {info.label} was not found. It may have been removed, or the address may be wrong.
+    </RouteState>
   );
 }

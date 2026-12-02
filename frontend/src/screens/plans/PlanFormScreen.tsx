@@ -13,7 +13,11 @@ import { Link, useNavigate } from "react-router-dom";
 import { ApiError, type GapFinderClient, type Plan, type PlanGenerateRequest, type RequestOptions } from "@gapfinder/api-client";
 
 import { withTimeout } from "../../api/withTimeout";
+import { Button, buttonClassName } from "../../components/Button/Button";
+import { SectionCard } from "../../components/Card/Card";
 import { ErrorBanner } from "../../components/ErrorBanner";
+import { Notice } from "../../components/Notice/Notice";
+import { PageHeader } from "../../components/PageHeader/PageHeader";
 import { PendingIndicator } from "../../components/PendingIndicator";
 import { validatePlanForm, type PlanFormErrors } from "../../logic/validators/planForm";
 import { parseWholeNumber } from "../../logic/validators/wholeNumber";
@@ -165,23 +169,37 @@ export function PlanFormScreen() {
   };
 
   return (
-    <section aria-labelledby={headingId} data-testid="plan-form-screen">
-      <h1 id={headingId} tabIndex={-1}>
-        New revision plan
-      </h1>
+    <section className="page-shell page-shell--form stack stack--lg plan-form-screen" aria-labelledby={headingId} data-testid="plan-form-screen">
+      <PageHeader
+        eyebrow="Revision planning"
+        title="New revision plan"
+        titleProps={{ id: headingId, tabIndex: -1 }}
+        description="Turn your gap report and available study time into a focused schedule."
+        actions={<Link to="/plans" className={buttonClassName({ variant: "secondary" })}>View revision plans</Link>}
+      />
 
-      <form onSubmit={handleSubmit} noValidate aria-label="Revision plan settings" data-testid="plan-form">
-        <PlanFormFields
-          idPrefix={`${headingId}-plan`}
-          values={values}
-          errors={errors}
-          minutesLabel="Total available minutes (1 to 100000)"
-          onChange={setValues}
-        />
-        <button type="submit" disabled={pending || generateRequest.submitDisabled}>
-          Generate plan
-        </button>
-      </form>
+      <SectionCard
+        title="Plan settings"
+        headingLevel={2}
+        headingId={`${headingId}-settings`}
+        description="Set the total time you have available. Dates and daily minutes help shape the schedule."
+        className="plan-form-card"
+      >
+        <form className="plan-form" onSubmit={handleSubmit} noValidate aria-label="Revision plan settings" data-testid="plan-form">
+          <PlanFormFields
+            idPrefix={`${headingId}-plan`}
+            values={values}
+            errors={errors}
+            minutesLabel="Total available minutes (1 to 100000)"
+            onChange={setValues}
+          />
+          <div className="action-cluster plan-form__actions">
+            <Button type="submit" disabled={pending || generateRequest.submitDisabled}>
+              Generate plan
+            </Button>
+          </div>
+        </form>
+      </SectionCard>
 
       {pending ? (
         <PendingIndicator
@@ -194,17 +212,20 @@ export function PlanFormScreen() {
       <ErrorBanner error={error} onRetry={handleRetry} retryDisabled={pending} />
 
       {needsGapReport ? (
-        <div role="alert" data-testid="plan-gap-report-required">
-          <p>{GAP_REPORT_REQUIRED_MESSAGE}</p>
-          <button type="button" onClick={handleRecover} disabled={pending || recoverRequest.submitDisabled}>
-            Build gap report and create plan
-          </button>
-        </div>
+        <Notice
+          variant="warning"
+          title="Gap report needed"
+          role="alert"
+          data-testid="plan-gap-report-required"
+          action={
+            <Button type="button" onClick={handleRecover} disabled={pending || recoverRequest.submitDisabled}>
+              Build gap report and create plan
+            </Button>
+          }
+        >
+          {GAP_REPORT_REQUIRED_MESSAGE}
+        </Notice>
       ) : null}
-
-      <p>
-        <Link to="/plans">Back to revision plans</Link>
-      </p>
     </section>
   );
 }

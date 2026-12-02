@@ -18,7 +18,9 @@ import { useEffect, useRef } from "react";
 
 import { rateLimitMessage } from "../../errors/errorMessages";
 import type { PresentedError } from "../../errors/presentError";
+import { buttonClassName } from "../Button";
 import { announceAssertive, useAnnouncerState } from "../LiveRegion/announcer";
+import { NOTICE_LABELS } from "../Notice";
 import { useCountdown } from "./useCountdown";
 
 export interface ErrorBannerProps {
@@ -71,20 +73,28 @@ export function ErrorBanner({ error, onRetry, retryDisabled = false, onCountdown
       data-testid="error-banner"
       data-kind={error.kind}
       role={regionMounted ? undefined : "alert"}
-      style={{ border: "2px solid #8a1c1c", background: "#fde8e8", color: "#5c1212", padding: "0.5rem 0.75rem" }}
+      className="notice notice--error error-banner"
     >
-      <p style={{ margin: 0 }}>{message}</p>
+      <span className="notice__label">{NOTICE_LABELS.error}</span>
+      <p className="error-banner__message">{message}</p>
       {error.unmatchedMessages.length > 0 ? (
-        <ul data-testid="error-banner-messages" style={{ margin: "0.25rem 0 0", paddingLeft: "1.25rem" }}>
+        <ul data-testid="error-banner-messages" className="error-banner__list">
           {error.unmatchedMessages.map((text, index) => (
             <li key={index}>{text}</li>
           ))}
         </ul>
       ) : null}
       {showRetry ? (
-        <button type="button" onClick={onRetry} disabled={retryDisabled || waiting} style={{ marginTop: "0.5rem" }}>
-          {waiting ? `Retry (available in ${remaining} s)` : "Retry"}
-        </button>
+        <div className="action-cluster">
+          <button
+            type="button"
+            className={buttonClassName({ variant: "secondary" })}
+            onClick={onRetry}
+            disabled={retryDisabled || waiting}
+          >
+            {waiting ? `Retry (available in ${remaining} s)` : "Retry"}
+          </button>
+        </div>
       ) : null}
     </div>
   );

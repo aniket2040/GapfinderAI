@@ -9,7 +9,10 @@ import { useEffect, useId, useMemo, useState } from "react";
 import { Link } from "react-router-dom";
 import type { PlanStatus, PlanSummary } from "@gapfinder/api-client";
 
+import { buttonClassName } from "../../components/Button/Button";
+import { EmptyState } from "../../components/EmptyState/EmptyState";
 import { ErrorBanner } from "../../components/ErrorBanner";
+import { PageHeader } from "../../components/PageHeader/PageHeader";
 import { PendingIndicator } from "../../components/PendingIndicator";
 import { formatLocalDate } from "../../logic/format/dates";
 import { useRequest } from "../../requests/useRequest";
@@ -60,6 +63,10 @@ function dateOrNone(value: string | null | undefined): string {
   return typeof value === "string" && value !== "" ? formatLocalDate(value) : "none";
 }
 
+function planStatusLabel(status: PlanStatus): string {
+  return status;
+}
+
 export function PlanListScreen() {
   const { getClient } = useSession();
   const headingId = useId();
@@ -79,29 +86,34 @@ export function PlanListScreen() {
   const plans = useMemo(() => sortPlansNewestFirst(data ?? []), [data]);
 
   return (
-    <section aria-labelledby={headingId} data-testid="plan-list-screen">
-      <h1 id={headingId} tabIndex={-1}>
-        Revision plans
-      </h1>
+    <section className="page-shell stack stack--lg plan-list-screen" aria-labelledby={headingId} data-testid="plan-list-screen">
+      <PageHeader
+        eyebrow="Revision planning"
+        title="Revision plans"
+        titleProps={{ id: headingId, tabIndex: -1 }}
+        description="Review your study schedules, check progress and continue the next activity."
+        actions={<Link to="/plans/new" className={buttonClassName()}>Create a new plan</Link>}
+      />
 
-      <p>
-        <Link to="/plans/new">Create a new plan</Link>
-      </p>
-
-      <div>
-        <label htmlFor={filterId}>Status</label>
-        <select
-          id={filterId}
-          value={status}
-          onChange={(e) => setStatus(e.target.value as PlanStatusFilter)}
-          data-testid="plan-status-filter"
-        >
-          {STATUS_FILTER_OPTIONS.map((option) => (
-            <option key={option.value} value={option.value}>
-              {option.label}
-            </option>
-          ))}
-        </select>
+      <div className="toolbar plan-list__toolbar">
+        <div className="toolbar__group">
+          <div className="field plan-list__filter">
+            <label className="field__label" htmlFor={filterId}>Status</label>
+            <select
+              className="select"
+              id={filterId}
+              value={status}
+              onChange={(e) => setStatus(e.target.value as PlanStatusFilter)}
+              data-testid="plan-status-filter"
+            >
+              {STATUS_FILTER_OPTIONS.map((option) => (
+                <option key={option.value} value={option.value}>
+                  {option.label}
+                </option>
+              ))}
+            </select>
+          </div>
+        </div>
       </div>
 
       {pending ? <PendingIndicator label="Loading plans" /> : null}
@@ -109,33 +121,36 @@ export function PlanListScreen() {
 
       {data !== null && !pending ? (
         plans.length === 0 ? (
-          <div data-testid="plan-list-empty">
-            <p>{NO_PLANS_MESSAGE}</p>
-            <Link to="/plans/new">Go to the plan form</Link>
-          </div>
+          <EmptyState
+            title="No revision plans yet"
+            description={NO_PLANS_MESSAGE}
+            data-testid="plan-list-empty"
+            primaryAction={<Link to="/plans/new" className={buttonClassName()}>Create a new plan</Link>}
+            secondaryAction={<Link to="/plans/new" className={buttonClassName({ variant: "quiet" })}>Go to the plan form</Link>}
+          />
         ) : (
-          <ul aria-label="Revision plans" data-testid="plan-list">
+          <ul className="data-list plan-list" aria-label="Revision plans" data-testid="plan-list">
             {plans.map((plan) => (
-              <li key={plan.id} data-testid="plan-list-item">
-                <p>
-                  <Link to={`/plans/${plan.id}`}>
-                    {plan.created_at ? `Plan from ${formatLocalDate(plan.created_at)}` : "Plan"}
+              <li key={plan.id} className="data-list__row plan-list__row" data-testid="plan-list-item">
+                <div className="data-list__main">
+                  <Link className="data-list__primary" to={`/plans/${plan.id}`}>
+                    {plan.created_at ? `Plan from ${formatLocalDate(plan.created_at)}` : "Revision plan"}
                   </Link>
-                </p>
-                <dl>
-                  <dt>Status</dt>
-                  <dd data-testid="plan-item-status">{plan.status}</dd>
-                  <dt>Total minutes</dt>
-                  <dd>{plan.total_minutes}</dd>
-                  <dt>Topics</dt>
-                  <dd>{plan.topic_count}</dd>
-                  <dt>Exam date</dt>
-                  <dd data-testid="plan-item-exam-date">{dateOrNone(plan.exam_date)}</dd>
-                  <dt>Estimated completion</dt>
-                  <dd data-testid="plan-item-completion">{dateOrNone(plan.estimated_completion_date)}</dd>
-                  <dt>Progress</dt>
-                  <dd data-testid="plan-item-progress">{describeSummaryProgress(plan.progress)}</dd>
-                </dl>
+                  <span className="data-list__meta">{`${plan.topic_count} ${plan.topic_count === 1 ? "topic" : "topics"} · ${plan.total_minutes} minutes`}</span>
+                </div>
+                <div className="plan-list__facts">
+                  <span className={`badge plan-status-badge plan-status-badge--${plan.status}`} data-testid="plan-item-status">
+                    {planStatusLabel(plan.status)}
+                  </span>
+                  <dl className="plan-list__details">
+                    <div><dt>Exam date</dt><dd data-testid="plan-item-exam-date">{dateOrNone(plan.exam_date)}</dd></div>
+                    <div><dt>Estimated completion</dt><dd data-testid="plan-item-completion">{dateOrNone(plan.estimated_completion_date)}</dd></div>
+                    <div><dt>Progress</dt><dd data-testid="plan-item-progress">{describeSummaryProgress(plan.progress)}</dd></div>
+                  </dl>
+                </div>
+                <div className="data-list__actions">
+                  <Link className={buttonClassName({ variant: "secondary", size: "compact" })} to={`/plans/${plan.id}`}>View plan</Link>
+                </div>
               </li>
             ))}
           </ul>

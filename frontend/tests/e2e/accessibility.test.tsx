@@ -69,7 +69,7 @@ const SCREEN_CASES: readonly ScreenCase[] = [
   { name: "register", address: "/register", role: null, title: titleOf("register"), calls: [] },
   { name: "dashboard", address: "/dashboard", role: "student", title: titleOf("dashboard"), calls: DASHBOARD_CALLS },
   { name: "materials", address: "/materials", role: "student", title: titleOf("materials"), calls: [] },
-  { name: "quiz builder", address: "/quizzes", role: "student", title: titleOf("quizBuilder"), calls: [] },
+  { name: "quiz builder", address: "/quizzes", role: "student", title: titleOf("quizBuilder"), calls: [["GET", "/api/topics"]] },
   { name: "quiz player start", address: `/quizzes/${QUIZ_ID}`, role: "student", title: titleOf("quizPlayer"), calls: [] },
   {
     name: "quiz attempt",

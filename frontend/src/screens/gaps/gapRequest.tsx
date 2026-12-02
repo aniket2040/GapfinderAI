@@ -14,7 +14,9 @@
  */
 import { useState } from "react";
 
+import { buttonClassName } from "../../components/Button";
 import { ErrorBanner } from "../../components/ErrorBanner";
+import { Notice } from "../../components/Notice";
 import { errorCode } from "../../logic/gaps/gapReport";
 import { useRequest, type UseRequestOptions, type UseRequestResult } from "../../requests/useRequest";
 
@@ -62,23 +64,28 @@ export function GapRequestFailure({ request, onClearTopics, testIdPrefix }: GapR
 
   if (code === "TOPICS_NOT_FOUND") {
     return (
-      <div role="alert" data-testid={`${testIdPrefix}-topics-not-found`}>
+      <Notice variant="warning" role="alert" data-testid={`${testIdPrefix}-topics-not-found`} className="gap-request-failure">
         <p>{TOPICS_NOT_FOUND_MESSAGE}</p>
-        <button type="button" onClick={onClearTopics}>
+        <button type="button" className={buttonClassName({ variant: "secondary" })} onClick={onClearTopics}>
           Clear topic selection
         </button>
-      </div>
+      </Notice>
     );
   }
 
   if (code === "GAP_ANALYSIS_UNAVAILABLE") {
     return (
-      <div role="alert" data-testid={`${testIdPrefix}-unavailable`}>
+      <Notice variant="error" role="alert" data-testid={`${testIdPrefix}-unavailable`} className="gap-request-failure">
         <p>{GAP_ANALYSIS_UNAVAILABLE_MESSAGE}</p>
-        <button type="button" onClick={() => void retry()} disabled={pending || retryDisabled}>
+        <button
+          type="button"
+          className={buttonClassName({ variant: "secondary" })}
+          onClick={() => void retry()}
+          disabled={pending || retryDisabled}
+        >
           Retry
         </button>
-      </div>
+      </Notice>
     );
   }
 

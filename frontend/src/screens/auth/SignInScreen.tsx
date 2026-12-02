@@ -16,7 +16,9 @@ import { useEffect, useId, useMemo, useRef, useState, type FormEvent } from "rea
 import { Link } from "react-router-dom";
 import { ApiError } from "@gapfinder/api-client";
 
+import { Button } from "../../components/Button";
 import { ErrorBanner } from "../../components/ErrorBanner";
+import { Notice } from "../../components/Notice";
 import { PendingIndicator } from "../../components/PendingIndicator";
 import { type PresentedError } from "../../errors/presentError";
 import { validateEmail } from "../../logic/validators/email";
@@ -24,6 +26,7 @@ import { useRequest } from "../../requests/useRequest";
 import { REGISTER_PATH } from "../../routing/paths";
 import { ACCOUNT_CREATED_MESSAGE, AUTH_UNAVAILABLE_MESSAGE } from "../../session/SessionManager";
 import { useSession } from "../../session/SessionProvider";
+import { AuthLayout } from "./AuthLayout";
 import { AuthTextField } from "./AuthTextField";
 
 /** Req 2.3. */
@@ -128,32 +131,47 @@ export function SignInScreen() {
   const sessionMessage = signedOutState !== null && signedOutState !== dismissedState ? signedOutState.message : undefined;
   const canRetryRestore = sessionMessage !== undefined && signedOutState?.canRetryRestore === true;
 
-  return (
-    <section aria-labelledby={`${baseId}-heading`} data-testid="sign-in-screen">
-      <h1 id={`${baseId}-heading`} tabIndex={-1}>
-        Sign in
-      </h1>
+  const accountCreated = sessionMessage === ACCOUNT_CREATED_MESSAGE;
 
+  return (
+    <AuthLayout
+      headingId={`${baseId}-heading`}
+      title="Sign in"
+      description="Welcome back. Sign in to continue studying."
+      testId="sign-in-screen"
+      switchPrompt={
+        <>
+          {"No account yet? "}
+          <Link to={REGISTER_PATH}>Create an account</Link>
+        </>
+      }
+    >
       {sessionMessage !== undefined ? (
-        <div role={sessionMessage === ACCOUNT_CREATED_MESSAGE ? "status" : "alert"} data-testid="sign-in-session-message">
-          <p style={{ margin: 0 }}>{sessionMessage}</p>
-          {canRetryRestore ? (
-            <button type="button" onClick={() => void restore()} style={{ marginTop: "0.5rem" }}>
-              Retry
-            </button>
-          ) : null}
-        </div>
+        <Notice
+          variant={accountCreated ? "success" : "warning"}
+          role={accountCreated ? "status" : "alert"}
+          data-testid="sign-in-session-message"
+          action={
+            canRetryRestore ? (
+              <Button variant="secondary" onClick={() => void restore()}>
+                Retry
+              </Button>
+            ) : undefined
+          }
+        >
+          <p>{sessionMessage}</p>
+        </Notice>
       ) : null}
 
       {badCredentials ? (
-        <p role="alert" data-testid="sign-in-bad-credentials" style={{ color: "#8a1c1c" }}>
-          {INCORRECT_CREDENTIALS_MESSAGE}
-        </p>
+        <Notice variant="error" role="alert" data-testid="sign-in-bad-credentials">
+          <p>{INCORRECT_CREDENTIALS_MESSAGE}</p>
+        </Notice>
       ) : null}
 
       <ErrorBanner error={error} onRetry={() => void send("retry")} retryDisabled={retryDisabled} />
 
-      <form onSubmit={handleSubmit} noValidate aria-label="Sign in" data-testid="sign-in-form">
+      <form onSubmit={handleSubmit} noValidate aria-label="Sign in" data-testid="sign-in-form" className="auth-form">
         <AuthTextField
           ref={emailRef}
           id={emailId}
@@ -175,18 +193,13 @@ export function SignInScreen() {
           onValueChange={setPassword}
           error={passwordError}
         />
-        <button type="submit" disabled={submitDisabled}>
+        <Button type="submit" block disabled={submitDisabled}>
           Sign in
-        </button>
+        </Button>
       </form>
 
       {pending ? <PendingIndicator label="Signing in" /> : null}
-
-      <p>
-        {"No account yet? "}
-        <Link to={REGISTER_PATH}>Create an account</Link>
-      </p>
-    </section>
+    </AuthLayout>
   );
 }
 

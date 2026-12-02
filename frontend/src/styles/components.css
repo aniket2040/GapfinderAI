@@ -1,0 +1,1034 @@
+/*
+ * Component styles: buttons, fields, cards, notices, empty states, badges, progress steps,
+ * skeletons, toolbars, action clusters and responsive data lists/tables.
+ * Plain CSS on the tokens from tokens.css; no runtime styling library (Req 19.1, 19.8).
+ * Hierarchy comes from spacing, type weight and borders, not gradients or large shadows.
+ */
+
+/* ------------------------------------------------------------------ */
+/* Buttons (Req 19.6): classes work on <button>, <a> and router <Link> */
+/* ------------------------------------------------------------------ */
+.btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-2);
+  min-height: var(--control-min-target);
+  min-width: var(--control-min-target);
+  padding: var(--space-2) var(--space-4);
+  border: var(--border-width) solid transparent;
+  border-radius: var(--radius-md);
+  background-color: transparent;
+  color: var(--color-text);
+  font-size: var(--text-md);
+  font-weight: var(--font-weight-medium);
+  line-height: var(--line-height-tight);
+  text-align: center;
+  text-decoration: none;
+  cursor: pointer;
+  transition:
+    background-color var(--transition-duration) var(--transition-timing),
+    border-color var(--transition-duration) var(--transition-timing),
+    color var(--transition-duration) var(--transition-timing),
+    opacity var(--transition-duration) var(--transition-timing);
+}
+
+.btn:hover {
+  text-decoration: none;
+}
+
+.btn--primary {
+  background-color: var(--color-action);
+  border-color: var(--color-action);
+  color: var(--color-on-action);
+}
+
+.btn--primary:hover {
+  background-color: var(--color-action-hover);
+  border-color: var(--color-action-hover);
+}
+
+.btn--secondary {
+  background-color: var(--color-surface);
+  border-color: var(--color-border-strong);
+  color: var(--color-text);
+}
+
+.btn--secondary:hover {
+  background-color: var(--color-surface-muted);
+}
+
+.btn--quiet {
+  color: var(--color-text);
+}
+
+.btn--quiet:hover {
+  background-color: var(--color-surface-muted);
+}
+
+.btn--destructive {
+  background-color: var(--color-danger);
+  border-color: var(--color-danger);
+  color: var(--color-on-action);
+}
+
+.btn--destructive:hover {
+  background-color: color-mix(in srgb, var(--color-danger) 85%, black);
+  border-color: color-mix(in srgb, var(--color-danger) 85%, black);
+}
+
+.btn--block {
+  display: flex;
+  width: 100%;
+}
+
+/* Compact controls are only for dense data rows that expose an equivalent accessible action
+ * (Req 19.6). Touch layouts keep the 44px target. */
+.btn--compact {
+  min-height: 2rem;
+  padding: var(--space-1) var(--space-3);
+  font-size: var(--text-sm);
+}
+
+@media (pointer: coarse) {
+  .btn--compact {
+    min-height: var(--control-min-target);
+  }
+}
+
+.btn:disabled,
+.btn[aria-disabled="true"] {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+/* ------------------------------------------------------------------ */
+/* Fields (Req 19.7): labels above controls, shared heights and states */
+/* ------------------------------------------------------------------ */
+.field {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  min-width: 0;
+}
+
+.field__label,
+.fieldset__legend {
+  color: var(--color-text);
+  font-size: var(--text-sm);
+  font-weight: var(--font-weight-medium);
+}
+
+.field__description {
+  color: var(--color-text-muted);
+  font-size: var(--text-sm);
+}
+
+.field__error {
+  color: var(--color-danger);
+  font-size: var(--text-sm);
+  font-weight: var(--font-weight-medium);
+}
+
+.input,
+.select,
+.textarea {
+  display: block;
+  width: 100%;
+  min-height: var(--control-height);
+  padding: var(--space-2) var(--space-3);
+  border: var(--border-width) solid var(--color-border-strong);
+  border-radius: var(--radius-md);
+  background-color: var(--color-surface);
+  color: var(--color-text);
+  font-size: var(--text-md);
+  line-height: var(--line-height-body);
+  transition:
+    border-color var(--transition-duration) var(--transition-timing),
+    background-color var(--transition-duration) var(--transition-timing);
+}
+
+.textarea {
+  min-height: 7rem;
+}
+
+.input::placeholder,
+.textarea::placeholder {
+  color: var(--color-text-muted);
+}
+
+.input:hover,
+.select:hover,
+.textarea:hover {
+  border-color: var(--color-text);
+}
+
+.input:disabled,
+.select:disabled,
+.textarea:disabled {
+  background-color: var(--color-surface-muted);
+  color: var(--color-text-muted);
+  cursor: not-allowed;
+}
+
+.input[aria-invalid="true"],
+.select[aria-invalid="true"],
+.textarea[aria-invalid="true"] {
+  border-color: var(--color-danger);
+}
+
+/* Checkbox and radio rows: the whole row is the 44px target. */
+.fieldset {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  min-width: 0;
+}
+
+.choice {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  min-height: var(--control-min-target);
+  padding: var(--space-2) var(--space-3);
+  border: var(--border);
+  border-radius: var(--radius-md);
+  background-color: var(--color-surface);
+  cursor: pointer;
+  transition:
+    background-color var(--transition-duration) var(--transition-timing),
+    border-color var(--transition-duration) var(--transition-timing);
+}
+
+.choice:hover {
+  background-color: var(--color-surface-muted);
+}
+
+.choice:has(input:checked) {
+  border-color: var(--color-text);
+  background-color: var(--color-surface-muted);
+}
+
+.choice input[type="checkbox"],
+.choice input[type="radio"] {
+  flex: none;
+  width: 1.25rem;
+  height: 1.25rem;
+  margin: 0;
+  accent-color: var(--color-action);
+}
+
+.choice__text {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.choice__description {
+  color: var(--color-text-muted);
+  font-size: var(--text-sm);
+}
+
+/* ------------------------------------------------------------------ */
+/* Toolbars and action clusters */
+/* ------------------------------------------------------------------ */
+.toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: var(--space-3) var(--space-4);
+  padding: var(--space-3) var(--space-4);
+  border: var(--border);
+  border-radius: var(--radius-md);
+  background-color: var(--color-surface);
+}
+
+.toolbar__group {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: var(--space-3);
+  min-width: 0;
+}
+
+.action-cluster {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2) var(--space-3);
+}
+
+.action-cluster--end {
+  justify-content: flex-end;
+}
+
+.action-cluster--center {
+  justify-content: center;
+}
+
+/* Visual separation of destructive actions from progression actions (design: interaction rules). */
+.action-cluster__separated {
+  margin-inline-start: auto;
+  padding-inline-start: var(--space-4);
+  border-inline-start: var(--border);
+}
+
+/* ------------------------------------------------------------------ */
+/* Page header */
+/* ------------------------------------------------------------------ */
+.page-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: var(--space-4);
+  padding-block-end: var(--space-4);
+  margin-block-end: var(--space-6);
+  border-block-end: var(--border);
+}
+
+.page-header__text {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  min-width: 0;
+}
+
+.page-header__eyebrow {
+  color: var(--color-text-muted);
+  font-size: var(--text-xs);
+  font-weight: var(--font-weight-semibold);
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+.page-header__description {
+  color: var(--color-text-muted);
+}
+
+/* ------------------------------------------------------------------ */
+/* Surfaces (Req 19.8) */
+/* ------------------------------------------------------------------ */
+.card {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  min-width: 0;
+  padding: var(--space-4);
+  border: var(--border);
+  border-radius: var(--radius-lg);
+  background-color: var(--color-surface);
+}
+
+.card--flush {
+  padding: 0;
+  overflow: hidden;
+}
+
+@media (min-width: 45rem) {
+  .card {
+    padding: var(--space-6);
+  }
+
+  .card--flush {
+    padding: 0;
+  }
+}
+
+.metric-card {
+  gap: var(--space-1);
+}
+
+.metric-card__label {
+  color: var(--color-text-muted);
+  font-size: var(--text-sm);
+  font-weight: var(--font-weight-medium);
+}
+
+.metric-card__value {
+  color: var(--color-text);
+  font-size: var(--text-2xl);
+  font-weight: var(--font-weight-semibold);
+  line-height: var(--line-height-tight);
+  font-variant-numeric: tabular-nums;
+}
+
+.metric-card__hint {
+  color: var(--color-text-muted);
+  font-size: var(--text-sm);
+}
+
+.section-card {
+  gap: var(--space-4);
+}
+
+.section-card__header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--space-3);
+}
+
+.section-card__heading {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  min-width: 0;
+}
+
+.section-card__description {
+  color: var(--color-text-muted);
+  font-size: var(--text-sm);
+}
+
+.section-card__body {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  min-width: 0;
+}
+
+/* ------------------------------------------------------------------ */
+/* Notices (Req 19.8, 19.10): the variant is always named in text */
+/* ------------------------------------------------------------------ */
+.notice {
+  --notice-color: var(--color-text);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  padding: var(--space-3) var(--space-4);
+  border: var(--border);
+  border-inline-start: 4px solid var(--notice-color);
+  border-radius: var(--radius-md);
+  background-color: var(--color-surface);
+  color: var(--color-text);
+}
+
+.notice--success {
+  --notice-color: var(--color-success);
+  background-color: color-mix(in srgb, var(--color-success) 8%, var(--color-surface));
+}
+
+.notice--warning {
+  --notice-color: var(--color-warning);
+  background-color: color-mix(in srgb, var(--color-warning) 8%, var(--color-surface));
+}
+
+.notice--error {
+  --notice-color: var(--color-danger);
+  background-color: color-mix(in srgb, var(--color-danger) 8%, var(--color-surface));
+}
+
+.notice--neutral {
+  background-color: var(--color-surface-muted);
+}
+
+.notice__heading {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--space-1) var(--space-2);
+}
+
+.notice__label {
+  color: var(--notice-color);
+  font-size: var(--text-sm);
+  font-weight: var(--font-weight-semibold);
+}
+
+.notice__title {
+  font-weight: var(--font-weight-semibold);
+}
+
+.notice__body {
+  color: var(--color-text);
+}
+
+/* ------------------------------------------------------------------ */
+/* Empty states */
+/* ------------------------------------------------------------------ */
+.empty-state {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--space-3);
+  padding: var(--space-8) var(--space-4);
+  border: var(--border-width) dashed var(--color-border-strong);
+  border-radius: var(--radius-lg);
+  background-color: var(--color-surface);
+  text-align: center;
+}
+
+.empty-state__description {
+  color: var(--color-text-muted);
+}
+
+/* ------------------------------------------------------------------ */
+/* Status badges (Req 19.10): text label plus color, never color alone */
+/* ------------------------------------------------------------------ */
+.badge {
+  --badge-color: var(--color-text-muted);
+  display: inline-flex;
+  align-items: center;
+  max-width: 100%;
+  padding: 0.125rem var(--space-2);
+  border: var(--border-width) solid var(--badge-color);
+  border-radius: var(--radius-sm);
+  background-color: color-mix(in srgb, var(--badge-color) 9%, var(--color-surface));
+  color: var(--badge-color);
+  font-size: var(--text-sm);
+  font-weight: var(--font-weight-semibold);
+  line-height: var(--line-height-tight);
+  white-space: nowrap;
+}
+
+.badge--completed {
+  --badge-color: var(--color-success);
+}
+
+.badge--processing {
+  --badge-color: var(--color-warning);
+}
+
+.badge--failed {
+  --badge-color: var(--color-danger);
+}
+
+.badge--unavailable {
+  --badge-color: var(--color-text-muted);
+}
+
+/* ------------------------------------------------------------------ */
+/* Progress steps */
+/* ------------------------------------------------------------------ */
+.progress-steps {
+  display: grid;
+  gap: var(--space-3);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.progress-steps__item {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-3);
+  color: var(--color-text-muted);
+}
+
+.progress-steps__marker {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 2rem;
+  height: 2rem;
+  border: var(--border-width) solid var(--color-border-strong);
+  border-radius: 50%;
+  background-color: var(--color-surface);
+  color: var(--color-text-muted);
+  font-size: var(--text-sm);
+  font-weight: var(--font-weight-semibold);
+}
+
+.progress-steps__text {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  padding-block-start: 0.2rem;
+}
+
+.progress-steps__label {
+  font-weight: var(--font-weight-medium);
+}
+
+.progress-steps__description {
+  font-size: var(--text-sm);
+}
+
+.progress-steps__item--current {
+  color: var(--color-text);
+}
+
+.progress-steps__item--current .progress-steps__marker {
+  border-color: var(--color-action);
+  background-color: var(--color-action);
+  color: var(--color-on-action);
+}
+
+.progress-steps__item--current .progress-steps__label {
+  font-weight: var(--font-weight-semibold);
+}
+
+.progress-steps__item--complete {
+  color: var(--color-text);
+}
+
+.progress-steps__item--complete .progress-steps__marker {
+  border-color: var(--color-action);
+  color: var(--color-text);
+}
+
+@media (min-width: 45rem) {
+  .progress-steps {
+    grid-auto-flow: column;
+    grid-auto-columns: 1fr;
+  }
+}
+
+/* ------------------------------------------------------------------ */
+/* Skeletons (Req 19.10): reserved space; PendingIndicator stays the accessible status */
+/* ------------------------------------------------------------------ */
+.skeleton {
+  display: block;
+  width: 100%;
+  border-radius: var(--radius-sm);
+  background-color: var(--color-surface-muted);
+  animation: skeleton-pulse 1.4s ease-in-out infinite;
+}
+
+.skeleton--line {
+  height: 1rem;
+}
+
+.skeleton--title {
+  width: 60%;
+  height: 1.75rem;
+}
+
+.skeleton--block {
+  min-height: 8rem;
+  border-radius: var(--radius-md);
+}
+
+.skeleton--circle {
+  width: 2.5rem;
+  height: 2.5rem;
+  border-radius: 50%;
+}
+
+.skeleton-lines {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  width: 100%;
+}
+
+.skeleton-lines .skeleton--line:last-child {
+  width: 70%;
+}
+
+@keyframes skeleton-pulse {
+  0%,
+  100% {
+    opacity: 1;
+  }
+
+  50% {
+    opacity: 0.55;
+  }
+}
+
+/* ------------------------------------------------------------------ */
+/* Data lists and tables (Req 19.9): usable from 360px, no value or action hidden */
+/* ------------------------------------------------------------------ */
+
+/* Scrolls inside itself so the document never scrolls horizontally. */
+.table-wrap {
+  max-width: 100%;
+  overflow-x: auto;
+  border: var(--border);
+  border-radius: var(--radius-md);
+  background-color: var(--color-surface);
+}
+
+.data-table {
+  width: 100%;
+  font-size: var(--text-sm);
+}
+
+.data-table caption {
+  padding: var(--space-3) var(--space-4);
+  color: var(--color-text-muted);
+  text-align: left;
+}
+
+.data-table th,
+.data-table td {
+  padding: var(--space-3) var(--space-4);
+  border-block-end: var(--border);
+  vertical-align: top;
+}
+
+.data-table thead th {
+  background-color: var(--color-surface-muted);
+  color: var(--color-text-muted);
+  font-weight: var(--font-weight-semibold);
+  white-space: nowrap;
+}
+
+.data-table tbody tr:last-child > * {
+  border-block-end: 0;
+}
+
+.data-table tbody th {
+  font-weight: var(--font-weight-semibold);
+}
+
+.data-table__numeric {
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+}
+
+.data-table__actions {
+  white-space: nowrap;
+}
+
+/*
+ * Stacked rows below 720px. Give each cell a `data-label` with its column heading; the label is
+ * printed before the value, so every value and action stays visible.
+ */
+@media (max-width: 44.99rem) {
+  .data-table--stacked,
+  .data-table--stacked tbody,
+  .data-table--stacked tr,
+  .data-table--stacked th,
+  .data-table--stacked td {
+    display: block;
+  }
+
+  .data-table--stacked thead {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    margin: -1px;
+    overflow: hidden;
+    clip: rect(0, 0, 0, 0);
+    white-space: nowrap;
+  }
+
+  .data-table--stacked tbody tr {
+    padding: var(--space-3) 0;
+    border-block-end: var(--border);
+  }
+
+  .data-table--stacked tbody tr:last-child {
+    border-block-end: 0;
+  }
+
+  .data-table--stacked th,
+  .data-table--stacked td {
+    display: grid;
+    grid-template-columns: minmax(6rem, 35%) minmax(0, 1fr);
+    gap: var(--space-3);
+    padding: var(--space-1) var(--space-4);
+    border-block-end: 0;
+  }
+
+  .data-table--stacked [data-label]::before {
+    content: attr(data-label);
+    color: var(--color-text-muted);
+    font-weight: var(--font-weight-medium);
+  }
+
+  .data-table__numeric {
+    text-align: left;
+  }
+
+  .data-table__actions {
+    white-space: normal;
+  }
+}
+
+/* Row-based list for items with a primary label first and secondary metadata second. */
+.data-list {
+  display: flex;
+  flex-direction: column;
+  margin: 0;
+  padding: 0;
+  border: var(--border);
+  border-radius: var(--radius-md);
+  background-color: var(--color-surface);
+  list-style: none;
+}
+
+.data-list__row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2) var(--space-4);
+  padding: var(--space-3) var(--space-4);
+  border-block-end: var(--border);
+}
+
+.data-list__row:last-child {
+  border-block-end: 0;
+}
+
+.data-list__main {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 14rem;
+  gap: var(--space-1);
+  min-width: 0;
+}
+
+.data-list__primary {
+  font-weight: var(--font-weight-semibold);
+  overflow-wrap: anywhere;
+}
+
+.data-list__meta {
+  color: var(--color-text-muted);
+  font-size: var(--text-sm);
+  overflow-wrap: anywhere;
+}
+
+.data-list__actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2) var(--space-3);
+}
+
+/* ------------------------------------------------------------------ */
+/* Level badges (Req 17.7, 19.10): Level label in text plus color */
+/* ------------------------------------------------------------------ */
+.badge--level-weak {
+  --badge-color: var(--color-danger);
+}
+
+.badge--level-medium {
+  --badge-color: var(--color-warning);
+}
+
+.badge--level-strong {
+  --badge-color: var(--color-success);
+}
+
+.badge--level-insufficient_data {
+  --badge-color: var(--color-text-muted);
+}
+
+/* ------------------------------------------------------------------ */
+/* Pending indicator (Req 5.1, 5.2, 19.10, 19.11): role="status" text is the accessible state */
+/* ------------------------------------------------------------------ */
+.pending-indicator {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2) var(--space-3);
+  color: var(--color-text-muted);
+  font-size: var(--text-sm);
+}
+
+.pending-indicator__spinner {
+  flex: none;
+  stroke: var(--color-text-muted);
+  animation: pending-spin 1s linear infinite;
+}
+
+.pending-indicator__label {
+  color: var(--color-text);
+  font-weight: var(--font-weight-medium);
+}
+
+.pending-indicator__slow {
+  color: var(--color-text-muted);
+}
+
+@keyframes pending-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+/* ------------------------------------------------------------------ */
+/* Error banner (Req 4.1-4.10, 19.8): extends .notice.notice--error */
+/* ------------------------------------------------------------------ */
+.error-banner__message {
+  margin: 0;
+  font-weight: var(--font-weight-medium);
+}
+
+.error-banner__list {
+  margin: 0;
+  padding-inline-start: var(--space-6);
+}
+
+/* ------------------------------------------------------------------ */
+/* Citations (Req 18.3): file name and snippet as plain text */
+/* ------------------------------------------------------------------ */
+.citations {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  padding-block-start: var(--space-3);
+  border-block-start: var(--border);
+}
+
+.citations__title {
+  margin: 0;
+  color: var(--color-text-muted);
+  font-size: var(--text-sm);
+  font-weight: var(--font-weight-semibold);
+}
+
+.citations__list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.citations__item {
+  font-size: var(--text-sm);
+  overflow-wrap: anywhere;
+}
+
+.citations__file {
+  font-weight: var(--font-weight-semibold);
+}
+
+.citations__snippet {
+  color: var(--color-text-muted);
+}
+
+/* ------------------------------------------------------------------ */
+/* Line chart (Req 14.6-14.8, 17.8): geometry stays in the SVG, appearance lives here */
+/* ------------------------------------------------------------------ */
+.line-chart {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  margin: 0;
+  min-width: 0;
+}
+
+.line-chart__svg {
+  display: block;
+  width: 100%;
+  max-width: 600px;
+  height: auto;
+  background-color: var(--color-surface);
+}
+
+.line-chart__axis {
+  stroke: var(--color-text-muted);
+  stroke-width: 1;
+}
+
+.line-chart__tick {
+  stroke: var(--color-border-strong);
+  stroke-width: 1;
+}
+
+.line-chart__text {
+  fill: var(--color-text);
+  font-size: 12px;
+}
+
+.line-chart__reference {
+  stroke: var(--color-danger);
+  stroke-width: 2;
+  stroke-dasharray: 6 4;
+}
+
+.line-chart__reference-label {
+  fill: var(--color-danger);
+}
+
+.line-chart__line {
+  fill: none;
+  stroke: var(--color-action);
+  stroke-width: 2;
+}
+
+.line-chart__point {
+  fill: var(--color-action);
+  stroke: var(--color-surface);
+  stroke-width: 1;
+}
+
+.line-chart__caption {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+.line-chart__summary,
+.line-chart__note {
+  margin: 0;
+}
+
+.line-chart__note {
+  color: var(--color-text-muted);
+  font-size: var(--text-sm);
+}
+
+.line-chart__scores {
+  margin: 0;
+  padding-inline-start: var(--space-6);
+  color: var(--color-text-muted);
+  font-size: var(--text-sm);
+  font-variant-numeric: tabular-nums;
+}
+
+/* ------------------------------------------------------------------ */
+/* Filter panel and manual topic form (Req 11.1-11.10, 19.7) */
+/* ------------------------------------------------------------------ */
+.filter-panel {
+  gap: var(--space-4);
+}
+
+.filter-panel__topics {
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.filter-panel__topic-list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+/* Rows are 44px targets; the label fills the row so the whole text is clickable. */
+.filter-panel__topic {
+  max-width: none;
+  cursor: default;
+}
+
+.filter-panel__topic-label {
+  display: flex;
+  flex: 1 1 auto;
+  align-items: center;
+  align-self: stretch;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+}
+
+.filter-panel__dates {
+  display: grid;
+  gap: var(--space-4);
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 12rem), 1fr));
+}
+
+.manual-topic-form {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  padding: var(--space-4);
+  border: var(--border);
+  border-radius: var(--radius-md);
+  background-color: var(--color-surface-muted);
+}

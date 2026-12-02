@@ -264,7 +264,7 @@ describe("Dashboard_View: section isolation on failure", () => {
 
     for (const path of ALL_PATHS) expect(calls(path)).toHaveLength(1);
 
-    await user.click(within(topicsSection).getByRole("button", { name: "Retry topics by level" }));
+    await user.click(within(topicsSection).getByRole("button", { name: "Retry topics needing attention" }));
 
     expect(await screen.findByTestId("dashboard-level-weak")).toHaveTextContent("Algebra");
     expect(screen.queryByTestId("error-banner")).not.toBeInTheDocument();
@@ -325,7 +325,7 @@ describe("Dashboard_View: section isolation on failure", () => {
     }
     expect(screen.getAllByTestId("error-banner")).toHaveLength(1);
     expect(screen.getByTestId("dashboard-insight")).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Retry topics by level" })).toBeEnabled();
+    expect(screen.getByRole("button", { name: "Retry topics needing attention" })).toBeEnabled();
   });
 });
 
@@ -479,8 +479,12 @@ describe("Dashboard_View: empty data", () => {
 
     const panel = await screen.findByTestId("dashboard-getting-started");
     expect(within(panel).getAllByRole("link")).toHaveLength(2);
-    expect(within(panel).getByRole("link", { name: "Upload materials" })).toHaveAttribute("href", "/materials");
-    expect(within(panel).getByRole("link", { name: "Build a quiz" })).toHaveAttribute("href", "/quizzes");
+    expect(within(panel).getByRole("list")).toHaveClass("progress-steps");
+    expect(within(panel).getByRole("listitem", { current: "step" })).toHaveTextContent("Upload material");
+    expect(within(panel).getByRole("link", { name: "Upload material" })).toHaveAttribute("href", "/materials");
+    expect(within(panel).getByRole("link", { name: "Upload material" })).toHaveClass("btn--primary");
+    expect(within(panel).getByRole("link", { name: "Generate quiz" })).toHaveAttribute("href", "/quizzes");
+    expect(within(panel).getByRole("link", { name: "Generate quiz" })).toHaveClass("btn--secondary");
 
     await waitFor(() => expect(screen.queryByTestId("pending-indicator")).not.toBeInTheDocument());
     expect(screen.queryByTestId("dashboard-card-overall-score")).not.toBeInTheDocument();
@@ -491,7 +495,7 @@ describe("Dashboard_View: empty data", () => {
       expect(screen.queryByTestId(id)).not.toBeInTheDocument();
     }
 
-    await user.click(within(panel).getByRole("link", { name: "Upload materials" }));
+    await user.click(within(panel).getByRole("link", { name: "Upload material" }));
     expect(await screen.findByRole("heading", { name: "Materials page" })).toBeInTheDocument();
   });
 
@@ -499,7 +503,7 @@ describe("Dashboard_View: empty data", () => {
     const { user } = await renderDashboard(okBackend({ overview: () => reply(200, overviewResponse({ hasData: false })) }));
 
     const panel = await screen.findByTestId("dashboard-getting-started");
-    await user.click(within(panel).getByRole("link", { name: "Build a quiz" }));
+    await user.click(within(panel).getByRole("link", { name: "Generate quiz" }));
     expect(await screen.findByRole("heading", { name: "Quiz builder page" })).toBeInTheDocument();
   });
 

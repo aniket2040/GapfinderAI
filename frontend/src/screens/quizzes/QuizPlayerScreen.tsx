@@ -23,6 +23,7 @@ import { useEffect, useId, useMemo, useRef, useState, type FormEvent } from "rea
 import { Link, useParams } from "react-router-dom";
 import type { AnswerSubmitResponse, Attempt, QuestionPreview, StartAttemptResult } from "@gapfinder/api-client";
 
+import { Card } from "../../components/Card/Card";
 import { Citations } from "../../components/Citations";
 import { ErrorBanner } from "../../components/ErrorBanner";
 import { FieldError, fieldErrorProps } from "../../components/FieldError";
@@ -184,21 +185,27 @@ function StartView({ quizId }: { quizId: string }) {
   }
 
   return (
-    <section aria-labelledby={headingId} data-testid="quiz-player-start">
-      <h1 id={headingId} tabIndex={-1}>
-        Quiz
-      </h1>
-      <p>Answer the questions one at a time. If you already started this quiz, your earlier attempt opens again.</p>
-      <button
-        type="button"
-        disabled={submitDisabled}
-        onClick={() => {
-          if (pending || submitDisabled) return;
-          void request.run().then(apply);
-        }}
-      >
-        Start quiz
-      </button>
+    <section aria-labelledby={headingId} data-testid="quiz-player-start" className="quiz-player-start page-shell page-shell--form">
+      <header className="quiz-player-start__header">
+        <p className="quiz-player__eyebrow">Diagnostic quiz</p>
+        <h1 id={headingId} tabIndex={-1}>
+          Quiz
+        </h1>
+        <p>Answer the questions one at a time. If you already started this quiz, your earlier attempt opens again.</p>
+      </header>
+      <div className="quiz-player-start__actions">
+        <button
+          type="button"
+          className="btn btn--primary"
+          disabled={submitDisabled}
+          onClick={() => {
+            if (pending || submitDisabled) return;
+            void request.run().then(apply);
+          }}
+        >
+          Start quiz
+        </button>
+      </div>
       {pending ? <PendingIndicator label="Starting quiz" /> : null}
       <ErrorBanner
         error={error}
@@ -458,53 +465,65 @@ function AttemptPlayer({ initial, notice }: AttemptPlayerProps) {
   const questionById = new Map(questions.map((q) => [q.id, q]));
 
   return (
-    <section aria-labelledby={`${baseId}-heading`} data-testid="quiz-player">
-      <h1 id={`${baseId}-heading`} tabIndex={-1}>
-        {initial.quiz_title}
-      </h1>
+    <section aria-labelledby={`${baseId}-heading`} data-testid="quiz-player" className="quiz-player page-shell page-shell--form">
+      <header className="quiz-player__header">
+        <div className="quiz-player__title-group">
+          <p className="quiz-player__eyebrow">Diagnostic quiz</p>
+          <h1 id={`${baseId}-heading`} tabIndex={-1}>
+            {initial.quiz_title}
+          </h1>
+        </div>
+        <div className="quiz-player__status" aria-label="Quiz progress and time remaining">
+          <p data-testid="quiz-progress" aria-live="polite" className="quiz-player__progress">
+            {`${progress.answered} of ${progress.total} answered`}
+          </p>
+          {minutesLeft !== null && !ended ? (
+            <p data-testid="quiz-remaining-time" className="quiz-player__time">
+              {`Time remaining: ${minutesLeft} ${minutesLeft === 1 ? "minute" : "minutes"}`}
+            </p>
+          ) : null}
+        </div>
+      </header>
 
       {notice !== null ? (
-        <p role="status" data-testid="quiz-resume-notice">
+        <p role="status" data-testid="quiz-resume-notice" className="notice notice--neutral">
           {notice}
         </p>
       ) : null}
 
-      <p data-testid="quiz-progress" aria-live="polite">
-        {`${progress.answered} of ${progress.total} answered`}
-      </p>
-
-      {minutesLeft !== null && !ended ? (
-        <p data-testid="quiz-remaining-time">
-          {`Time remaining: ${minutesLeft} ${minutesLeft === 1 ? "minute" : "minutes"}`}
-        </p>
-      ) : null}
-
       {ended ? (
-        <p role="alert" data-testid="quiz-attempt-ended">
+        <p role="alert" data-testid="quiz-attempt-ended" className="notice notice--warning">
           {ATTEMPT_ENDED_MESSAGE}
         </p>
       ) : null}
 
       {allAnswered ? (
-        <section aria-label="Summary" data-testid="quiz-summary">
-          <h2>Quiz summary</h2>
+        <Card as="section" aria-label="Summary" data-testid="quiz-summary" className="quiz-player__completion">
+          <p className="quiz-player__eyebrow">Quiz complete</p>
+          <h2>Ready to review your gaps?</h2>
           <p>{`You answered ${answered.size} of ${questions.length} questions.`}</p>
-          <p>
-            <Link to="/gaps">View your gap report</Link>
-          </p>
-        </section>
+          <div className="action-cluster quiz-player__completion-actions">
+            <Link to="/gaps" className="btn btn--primary">
+              Review gaps
+            </Link>
+            <Link to="/dashboard" className="btn btn--secondary">
+              Return to dashboard
+            </Link>
+          </div>
+        </Card>
       ) : null}
 
       {showResults ? <ResultsView attempt={initial} questionById={questionById} /> : null}
 
       {!allAnswered && current !== null ? (
         <>
-          <nav aria-label="Questions" data-testid="quiz-navigation">
-            <ol style={{ listStyle: "none", margin: 0, padding: 0, display: "flex", flexWrap: "wrap", gap: "0.25rem" }}>
+          <nav aria-label="Questions" data-testid="quiz-navigation" className="quiz-player__navigation">
+            <ol className="quiz-player__question-list">
               {questions.map((question, index) => (
                 <li key={question.id}>
                   <button
                     type="button"
+                    className="btn btn--quiet btn--compact quiz-player__question-link"
                     disabled={pending}
                     aria-current={question.id === current.id ? "step" : undefined}
                     onClick={() => {
@@ -519,14 +538,18 @@ function AttemptPlayer({ initial, notice }: AttemptPlayerProps) {
             </ol>
           </nav>
 
-          <form onSubmit={handleSubmit} noValidate aria-label="Answer" data-testid="quiz-answer-form">
-            <h2 data-testid="quiz-question-heading">{`Question ${currentIndex + 1} of ${questions.length}`}</h2>
+          <form onSubmit={handleSubmit} noValidate aria-label="Answer" data-testid="quiz-answer-form" className="card quiz-player__question-surface">
+            <header className="quiz-player__question-header">
+              <p className="quiz-player__eyebrow" data-testid="quiz-question-heading">{`Question ${currentIndex + 1} of ${questions.length}`}</p>
+              <h2 data-testid="quiz-question-text">{current.question_text}</h2>
+            </header>
             <fieldset
               id={inputId}
+              className="fieldset quiz-player__answer-fieldset"
               disabled={inputsLocked}
               {...(current.question_type === "short_answer" ? {} : fieldErrorProps(inputId, answerError))}
             >
-              <legend data-testid="quiz-question-text">{current.question_text}</legend>
+              <legend className="visually-hidden">Your answer</legend>
               <QuestionControl
                 question={current}
                 draft={drafts[current.id] ?? EMPTY_DRAFT}
@@ -538,16 +561,23 @@ function AttemptPlayer({ initial, notice }: AttemptPlayerProps) {
             </fieldset>
             <FieldError controlId={current.question_type === "short_answer" ? `${inputId}-text` : inputId} message={answerError} />
 
-            {currentAnswered ? <p>You have already answered this question.</p> : null}
+            {currentAnswered ? <p className="quiz-player__answered-note">You have already answered this question.</p> : null}
             {statusLabel(submissions[current.id]?.status) !== null ? (
-              <p data-testid="quiz-question-status">{statusLabel(submissions[current.id]?.status)}</p>
+              <p data-testid="quiz-question-status" className="quiz-player__question-status">{statusLabel(submissions[current.id]?.status)}</p>
             ) : null}
 
-            <Citations citations={current.citations} />
+            {current.citations && current.citations.length > 0 ? (
+              <details className="quiz-player__sources">
+                <summary>{`Sources (${current.citations.length})`}</summary>
+                <Citations citations={current.citations} />
+              </details>
+            ) : null}
 
-            <button type="submit" disabled={inputsLocked || submitDisabled}>
-              Submit answer
-            </button>
+            <div className="quiz-player__submit-action">
+              <button type="submit" className="btn btn--primary btn--block" disabled={inputsLocked || submitDisabled}>
+                Submit answer
+              </button>
+            </div>
           </form>
         </>
       ) : null}
@@ -561,19 +591,22 @@ function AttemptPlayer({ initial, notice }: AttemptPlayerProps) {
       />
 
       {attention.length > 0 ? (
-        <section aria-label="Answers needing attention" data-testid="quiz-attention">
+        <Card as="section" aria-label="Answers needing attention" data-testid="quiz-attention" className="quiz-player__attention">
           <h2>Answers needing attention</h2>
-          <ul>
+          <ul className="quiz-player__attention-list">
             {attention.map((question) => {
               const submission = submissions[question.id];
               const status = submission?.status;
               const index = questions.findIndex((q) => q.id === question.id);
               return (
-                <li key={question.id} data-testid="quiz-attention-item">
-                  <span>{`Question ${index + 1}: `}</span>
-                  <span data-testid="quiz-attention-label">{statusLabel(status)}</span>{" "}
+                <li key={question.id} data-testid="quiz-attention-item" className="quiz-player__attention-item">
+                  <div>
+                    <span>{`Question ${index + 1}: `}</span>
+                    <span data-testid="quiz-attention-label">{statusLabel(status)}</span>
+                  </div>
                   <button
                     type="button"
+                    className="btn btn--secondary"
                     disabled={status === "pending" || pending || submitDisabled || ended}
                     onClick={() => {
                       if (submission !== undefined) send(question.id, submission.answer);
@@ -585,11 +618,13 @@ function AttemptPlayer({ initial, notice }: AttemptPlayerProps) {
               );
             })}
           </ul>
-        </section>
+        </Card>
       ) : null}
 
-      <p>
-        <Link to="/quizzes">Back to quizzes</Link>
+      <p className="quiz-player__back-link">
+        <Link to="/quizzes" className="btn btn--quiet">
+          Back to quizzes
+        </Link>
       </p>
     </section>
   );
@@ -611,10 +646,11 @@ interface QuestionControlProps {
 function QuestionControl({ question, draft, groupName, textId, error, onChange }: QuestionControlProps) {
   if (question.question_type === "short_answer") {
     return (
-      <div>
-        <label htmlFor={textId}>Your answer</label>
+      <div className="field quiz-player__short-answer">
+        <label htmlFor={textId} className="field__label">Your answer</label>
         <textarea
           id={textId}
+          className="textarea"
           rows={6}
           value={draft.text}
           onChange={(e) => onChange({ text: e.target.value })}
@@ -635,11 +671,11 @@ function QuestionControl({ question, draft, groupName, textId, error, onChange }
           .map(([key, text]) => ({ value: key, label: `${key}. ${text}` }));
 
   return (
-    <div role="radiogroup" aria-label="Answer choices">
+    <div role="radiogroup" aria-label="Answer choices" className="quiz-player__choices">
       {choices.map((choice) => {
         const id = `${groupName}-${choice.value}`;
         return (
-          <div key={choice.value}>
+          <label key={choice.value} htmlFor={id} className="choice quiz-player__answer-choice">
             <input
               id={id}
               type="radio"
@@ -648,8 +684,8 @@ function QuestionControl({ question, draft, groupName, textId, error, onChange }
               checked={draft.choice === choice.value}
               onChange={() => onChange({ choice: choice.value })}
             />
-            <label htmlFor={id}>{choice.label}</label>
-          </div>
+            <span className="choice__text">{choice.label}</span>
+          </label>
         );
       })}
     </div>
@@ -668,16 +704,16 @@ interface ResultsViewProps {
 function ResultsView({ attempt, questionById }: ResultsViewProps) {
   const results = attempt.results ?? [];
   return (
-    <section aria-label="Results" data-testid="quiz-results">
+    <section aria-label="Results" data-testid="quiz-results" className="card quiz-player__results">
       <h2>Results</h2>
-      <p data-testid="quiz-total-score">{`Total score: ${formatScore(attempt.total_score)}`}</p>
-      <ol>
+      <p data-testid="quiz-total-score" className="quiz-player__total-score">{`Total score: ${formatScore(attempt.total_score)}`}</p>
+      <ol className="quiz-player__results-list">
         {results.map((result) => {
           const question = questionById.get(result.question_id);
           const correctness =
             result.is_correct === true ? "Correct" : result.is_correct === false ? "Incorrect" : "Not graded";
           return (
-            <li key={result.question_id} data-testid="quiz-result-item">
+            <li key={result.question_id} data-testid="quiz-result-item" className="quiz-player__result-item">
               {question ? <p>{question.question_text}</p> : null}
               <p>{`Your answer: ${result.student_answer}`}</p>
               <p>{`Score: ${formatScore(result.score)}`}</p>

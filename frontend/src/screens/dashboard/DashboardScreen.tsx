@@ -28,11 +28,15 @@ import type {
   TopicSummaryModel,
 } from "@gapfinder/api-client";
 
+import { buttonClassName } from "../../components/Button";
 import { ErrorBanner } from "../../components/ErrorBanner";
 import { FilterPanel, useAddressFilters } from "../../components/FilterPanel";
 import { LEVEL_LABELS, LevelBadge, type LevelKey } from "../../components/LevelBadge";
 import { LineChart } from "../../components/LineChart";
+import { PageHeader } from "../../components/PageHeader";
 import { PendingIndicator } from "../../components/PendingIndicator";
+import { ProgressSteps } from "../../components/ProgressSteps/ProgressSteps";
+import { Skeleton } from "../../components/Skeleton/Skeleton";
 import type { PresentedError } from "../../errors/presentError";
 import { EMPTY_SELECTION, selectionsEqual, toRequestParams, type FilterSelection } from "../../logic/filters/filterCodec";
 import { formatPercentOneDecimal } from "../../logic/format/percent";
@@ -214,38 +218,63 @@ function SectionFrame({ title, testId, section, suppressed, children }: SectionF
   const bannerHasRetry = error !== null && (error.kind === "serviceUnavailable" || error.kind === "network");
 
   return (
-    <section aria-labelledby={headingId} data-testid={testId}>
-      <h2 id={headingId}>{title}</h2>
-      {pending ? <PendingIndicator label={`Loading ${title.toLowerCase()}`} /> : null}
-      <ErrorBanner error={error} onRetry={retry} retryDisabled={pending} />
-      {error !== null && !bannerHasRetry ? (
-        <button type="button" onClick={retry} disabled={pending || retryDisabled}>
-          {`Retry ${title.toLowerCase()}`}
-        </button>
-      ) : null}
-      {error === null && idleEmpty && !pending ? (
-        <button type="button" onClick={retry} disabled={retryDisabled}>
-          {`Retry ${title.toLowerCase()}`}
-        </button>
-      ) : null}
-      {showsContent ? children : null}
+    <section aria-labelledby={headingId} data-testid={testId} className="card section-card dashboard-section">
+      <header className="section-card__header">
+        <div className="section-card__heading">
+          <h2 id={headingId}>{title}</h2>
+        </div>
+      </header>
+      <div className="section-card__body">
+        {pending ? <PendingIndicator label={`Loading ${title.toLowerCase()}`} /> : null}
+        {pending && !showsContent && !suppressed ? <Skeleton variant="block" /> : null}
+        <ErrorBanner error={error} onRetry={retry} retryDisabled={pending} />
+        {error !== null && !bannerHasRetry ? (
+          <button
+            type="button"
+            className={buttonClassName({ variant: "secondary" })}
+            onClick={retry}
+            disabled={pending || retryDisabled}
+          >
+            {`Retry ${title.toLowerCase()}`}
+          </button>
+        ) : null}
+        {error === null && idleEmpty && !pending ? (
+          <button
+            type="button"
+            className={buttonClassName({ variant: "secondary" })}
+            onClick={retry}
+            disabled={retryDisabled}
+          >
+            {`Retry ${title.toLowerCase()}`}
+          </button>
+        ) : null}
+        {showsContent ? children : null}
+      </div>
     </section>
   );
 }
 
 function GettingStartedPanel() {
   return (
-    <section aria-label="Getting started" data-testid="dashboard-getting-started">
-      <h2>Getting started</h2>
-      <p>Upload your study materials and take a quiz. Your progress appears here after that.</p>
-      <ul>
-        <li>
-          <Link to="/materials">Upload materials</Link>
-        </li>
-        <li>
-          <Link to="/quizzes">Build a quiz</Link>
-        </li>
-      </ul>
+    <section aria-labelledby="dashboard-getting-started-heading" data-testid="dashboard-getting-started" className="card section-card dashboard-journey">
+      <header className="section-card__header">
+        <div className="section-card__heading">
+          <h2 id="dashboard-getting-started-heading">Start your study journey</h2>
+          <p className="section-card__description">Follow these steps to turn your materials into useful feedback.</p>
+        </div>
+      </header>
+      <div className="section-card__body">
+        <ProgressSteps current="upload" />
+        <p className="dashboard-journey__message">Upload study material to unlock your first diagnostic quiz.</p>
+        <div className="action-cluster">
+          <Link to="/materials" className={buttonClassName({ variant: "primary" })}>
+            Upload material
+          </Link>
+          <Link to="/quizzes" className={buttonClassName({ variant: "secondary" })}>
+            Generate quiz
+          </Link>
+        </div>
+      </div>
     </section>
   );
 }
@@ -259,13 +288,10 @@ interface CardProps {
 
 function OverviewCard({ id, label, value, note }: CardProps) {
   return (
-    <div
-      data-testid={`dashboard-card-${id}`}
-      style={{ border: "1px solid #595959", borderRadius: "0.25rem", padding: "0.5rem 0.75rem" }}
-    >
-      <dt>{label}</dt>
-      <dd style={{ margin: 0, fontWeight: 600 }}>{value}</dd>
-      {note !== undefined ? <dd style={{ margin: 0 }}>{note}</dd> : null}
+    <div data-testid={`dashboard-card-${id}`} className="card metric-card">
+      <dt className="metric-card__label">{label}</dt>
+      {value !== "" ? <dd className="metric-card__value">{value}</dd> : null}
+      {note !== undefined ? <dd className="metric-card__hint">{note}</dd> : null}
     </div>
   );
 }
@@ -274,14 +300,7 @@ function OverviewCards({ overview }: { overview: DashboardOverview }) {
   const { performance, attention, study } = overview;
   const trackingOff = study?.tracking_enabled === false;
   return (
-    <dl
-      style={{
-        display: "grid",
-        gridTemplateColumns: "repeat(auto-fit, minmax(10rem, 1fr))",
-        gap: "0.5rem",
-        margin: 0,
-      }}
-    >
+    <dl className="grid grid--metrics dashboard-metric-grid">
       <OverviewCard id="overall-score" label="Overall score" value={formatScore(performance?.overall_score_pct)} />
       <OverviewCard id="total-answered" label="Questions answered" value={formatCount(performance?.total_answered)} />
       <OverviewCard id="attempts" label="Attempts" value={formatCount(performance?.attempts)} />
@@ -308,42 +327,34 @@ function OverviewCards({ overview }: { overview: DashboardOverview }) {
 function LevelLists({ topics }: { topics: DashboardTopics }) {
   const total = isNumber(topics.total_topics) ? topics.total_topics : 0;
   return (
-    <div>
+    <div className="dashboard-levels">
       {LEVEL_ORDER.map((level) => {
         const list = sortTopicsByScore(topics.levels?.[level] ?? []);
         const count = isNumber(topics.counts?.[level]) ? topics.counts[level] : list.length;
         return (
-          <section key={level} aria-label={LEVEL_LABELS[level]} data-testid={`dashboard-level-${level}`}>
-            <h3>
-              <LevelBadge level={level} />{" "}
-              <span data-testid={`dashboard-level-${level}-summary`}>
+          <section key={level} aria-label={LEVEL_LABELS[level]} data-testid={`dashboard-level-${level}`} className="dashboard-level-group">
+            <header className="dashboard-level-group__header">
+              <h3>
+                <LevelBadge level={level} />
+              </h3>
+              <p data-testid={`dashboard-level-${level}-summary`} className="dashboard-level-group__summary">
                 {`${count} ${count === 1 ? "topic" : "topics"}, ${levelPercentage(count, total)}`}
-              </span>
-            </h3>
+              </p>
+            </header>
             {list.length === 0 ? (
-              <p>No topics.</p>
+              <p className="dashboard-empty-copy">No topics.</p>
             ) : (
-              <ul>
+              <ul className="data-list dashboard-topic-list">
                 {list.map((topic) => (
-                  <li key={topic.topic_id} data-testid="dashboard-topic">
-                    <span>{topicName(topic)}</span>
-                    {`: ${formatScore(topic.score_pct)}, ${topic.answered} answered`}
+                  <li key={topic.topic_id} data-testid="dashboard-topic" className="data-list__row">
+                    <div className="data-list__main">
+                      <span className="data-list__primary">{topicName(topic)}</span>
+                      <span className="data-list__meta">{`${formatScore(topic.score_pct)} · ${topic.answered} answered`}</span>
+                    </div>
                     {topic.low_confidence === true ? (
-                      <>
-                        {" "}
-                        <span
-                          data-testid="low-confidence-marker"
-                          style={{
-                            border: "1px solid #6b4a00",
-                            background: "#fff4d6",
-                            color: "#6b4a00",
-                            padding: "0 0.375rem",
-                            borderRadius: "0.25rem",
-                          }}
-                        >
-                          Low confidence
-                        </span>
-                      </>
+                      <span data-testid="low-confidence-marker" className="badge dashboard-low-confidence">
+                        Low confidence
+                      </span>
                     ) : null}
                   </li>
                 ))}
@@ -371,26 +382,28 @@ function TrendCharts({ trends }: { trends: DashboardTrends }) {
   }
 
   return (
-    <div>
+    <div className="dashboard-trends stack stack--lg">
       <LineChart label="Overall score" points={trends.overall?.points ?? []} referenceValue={trends.target_score_pct} />
 
-      <fieldset data-testid="dashboard-trend-topics">
-        <legend>Topic trends</legend>
+      <fieldset data-testid="dashboard-trend-topics" className="fieldset dashboard-trend-topics">
+        <legend className="fieldset__legend">Compare topic trends</legend>
         {topics.length === 0 ? (
-          <p>No topic trends yet.</p>
+          <p className="dashboard-empty-copy">No topic trends yet.</p>
         ) : (
-          <ul style={{ listStyle: "none", margin: 0, padding: 0 }}>
+          <ul className="dashboard-trend-topics__list">
             {topics.map((topic) => {
               const controlId = `${baseId}-${topic.topic_id}`;
               return (
                 <li key={topic.topic_id}>
-                  <input
-                    id={controlId}
-                    type="checkbox"
-                    checked={active.includes(topic.topic_id)}
-                    onChange={(e) => toggle(topic.topic_id, e.target.checked)}
-                  />
-                  <label htmlFor={controlId}>{topicName(topic)}</label>
+                  <label htmlFor={controlId} className="choice">
+                    <input
+                      id={controlId}
+                      type="checkbox"
+                      checked={active.includes(topic.topic_id)}
+                      onChange={(e) => toggle(topic.topic_id, e.target.checked)}
+                    />
+                    <span>{topicName(topic)}</span>
+                  </label>
                 </li>
               );
             })}
@@ -401,7 +414,7 @@ function TrendCharts({ trends }: { trends: DashboardTrends }) {
       {topics
         .filter((topic) => active.includes(topic.topic_id))
         .map((topic) => (
-          <div key={topic.topic_id} data-testid="dashboard-topic-chart">
+          <div key={topic.topic_id} data-testid="dashboard-topic-chart" className="dashboard-topic-chart">
             <LineChart label={`${topicName(topic)} score`} points={topic.points ?? []} referenceValue={trends.target_score_pct} />
           </div>
         ))}
@@ -414,14 +427,24 @@ function ImprovementBlock({ summary }: { summary: ImprovementSummaryModel | null
   const declined = summary?.most_declined_topic ?? null;
   if (improved === null && declined === null) return null;
   return (
-    <section aria-label="Improvement summary" data-testid="dashboard-improvement">
-      <h2>Improvement summary</h2>
-      <ul>
+    <section aria-labelledby="dashboard-improvement-heading" data-testid="dashboard-improvement" className="card section-card dashboard-improvement">
+      <header className="section-card__header">
+        <div className="section-card__heading">
+          <h2 id="dashboard-improvement-heading">Improvement summary</h2>
+        </div>
+      </header>
+      <ul className="data-list dashboard-improvement__list">
         {improved !== null ? (
-          <li data-testid="dashboard-most-improved">{`Most improved: ${topicName(improved)}`}</li>
+          <li data-testid="dashboard-most-improved" className="data-list__row">
+            <span className="data-list__primary">Most improved</span>
+            <span className="data-list__meta">{topicName(improved)}</span>
+          </li>
         ) : null}
         {declined !== null ? (
-          <li data-testid="dashboard-most-declined">{`Most declined: ${topicName(declined)}`}</li>
+          <li data-testid="dashboard-most-declined" className="data-list__row">
+            <span className="data-list__primary">Most declined</span>
+            <span className="data-list__meta">{topicName(declined)}</span>
+          </li>
         ) : null}
       </ul>
     </section>
@@ -430,14 +453,18 @@ function ImprovementBlock({ summary }: { summary: ImprovementSummaryModel | null
 
 function InsightList({ insights }: { insights: DashboardInsights }) {
   const sorted = sortInsights(insights.insights ?? []);
-  if (sorted.length === 0) return <p data-testid="dashboard-no-insights">{NO_INSIGHTS_NOTE}</p>;
+  if (sorted.length === 0) return <p data-testid="dashboard-no-insights" className="dashboard-empty-copy">{NO_INSIGHTS_NOTE}</p>;
   return (
-    <ol>
+    <ol className="data-list dashboard-insight-list">
       {sorted.map((insight, index) => (
-        <li key={`${insight.priority}-${index}`} data-testid="dashboard-insight">
-          <strong>{`Severity: ${insight.severity}`}</strong>
-          {typeof insight.topic_name === "string" && insight.topic_name !== "" ? `. Topic: ${insight.topic_name}` : null}
-          {`. ${insight.message}`}
+        <li key={`${insight.priority}-${index}`} data-testid="dashboard-insight" className="data-list__row">
+          <div className="data-list__main">
+            <span className="data-list__primary">{insight.message}</span>
+            {typeof insight.topic_name === "string" && insight.topic_name !== "" ? (
+              <span className="data-list__meta">{insight.topic_name}</span>
+            ) : null}
+          </div>
+          <span className="badge dashboard-insight__severity">{`Severity: ${insight.severity}`}</span>
         </li>
       ))}
     </ol>
@@ -542,17 +569,23 @@ export function DashboardScreen() {
   const improvement = trends.data?.improvement_summary ?? overview.data?.improvement;
 
   return (
-    <section aria-labelledby={headingId} data-testid="dashboard-screen">
-      <h1 id={headingId} tabIndex={-1}>
-        Dashboard
-      </h1>
-
-      <FilterPanel
-        registry={registry}
-        onRegistryChange={updateRegistry}
-        onApply={handleApply}
-        onClear={handleClear}
+    <section aria-labelledby={headingId} data-testid="dashboard-screen" className="page-shell dashboard-screen stack stack--lg">
+      <PageHeader
+        eyebrow="Study progress"
+        title="Dashboard"
+        description="See what to practise next and how your understanding changes over time."
+        titleProps={{ id: headingId, tabIndex: -1 }}
       />
+
+      <details className="dashboard-filters">
+        <summary>Filters</summary>
+        <FilterPanel
+          registry={registry}
+          onRegistryChange={updateRegistry}
+          onApply={handleApply}
+          onClear={handleClear}
+        />
+      </details>
 
       {noData ? <GettingStartedPanel /> : null}
 
@@ -560,7 +593,7 @@ export function DashboardScreen() {
         {overview.data !== null ? <OverviewCards overview={overview.data} /> : null}
       </SectionFrame>
 
-      <SectionFrame title="Topics by level" testId="dashboard-topics" section={topics} suppressed={noData}>
+      <SectionFrame title="Topics needing attention" testId="dashboard-topics" section={topics} suppressed={noData}>
         {topics.data !== null ? <LevelLists topics={topics.data} /> : null}
       </SectionFrame>
 

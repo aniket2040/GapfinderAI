@@ -1,0 +1,92 @@
+/*
+ * Design tokens: near-monochrome palette, type scale, spacing, radii, shadows,
+ * control sizes, focus ring and content widths (Requirement 19.1, 19.2, 19.5).
+ *
+ * Contrast notes (Requirement 17.8, 17.9):
+ *   --color-text on --color-surface / --color-canvas       > 15:1
+ *   --color-text-muted on --color-surface / --color-canvas  > 5:1
+ *   --color-on-action on --color-action                     > 15:1
+ *   --color-focus on --color-surface / --color-canvas       > 5:1
+ *   --color-border-strong on --color-surface                > 3:1 (informative control borders)
+ * Status colors are reserved for status labels and notices.
+ */
+:root {
+  color-scheme: light;
+
+  /* Color */
+  --color-canvas: #f6f6f3;
+  --color-surface: #ffffff;
+  --color-surface-muted: #efefeb;
+  --color-text: #191918;
+  --color-text-muted: #66645f;
+  --color-border: #deddd7;
+  --color-border-strong: #8f8d86;
+  --color-action: #191918;
+  --color-action-hover: #333331;
+  --color-on-action: #ffffff;
+  --color-focus: #315bd6;
+  --color-success: #276749;
+  --color-warning: #8a5a00;
+  --color-danger: #a33131;
+  --color-backdrop: rgb(25 25 24 / 0.4);
+
+  /* Typography */
+  --font-sans: Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont,
+    "Segoe UI", sans-serif;
+  --font-mono: ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace;
+  --text-xs: 0.75rem;
+  --text-sm: 0.875rem;
+  --text-md: 1rem;
+  --text-lg: 1.125rem;
+  --text-xl: clamp(1.35rem, 2vw, 1.75rem);
+  --text-2xl: clamp(1.75rem, 3vw, 2.5rem);
+  --font-weight-regular: 400;
+  --font-weight-medium: 500;
+  --font-weight-semibold: 600;
+  --line-height-body: 1.5;
+  --line-height-tight: 1.25;
+  --measure: 70ch;
+
+  /* Spacing */
+  --space-1: 0.25rem;
+  --space-2: 0.5rem;
+  --space-3: 0.75rem;
+  --space-4: 1rem;
+  --space-6: 1.5rem;
+  --space-8: 2rem;
+  --space-12: 3rem;
+
+  /* Radii */
+  --radius-sm: 0.375rem;
+  --radius-md: 0.625rem;
+  --radius-lg: 0.875rem;
+
+  /* Borders and shadows */
+  --border-width: 1px;
+  --border: var(--border-width) solid var(--color-border);
+  --shadow-raised: 0 1px 2px rgb(0 0 0 / 0.05), 0 8px 24px rgb(0 0 0 / 0.04);
+
+  /* Control sizes (Requirement 19.6: 44px minimum pointer target) */
+  --control-height: 2.75rem;
+  --control-min-target: 2.75rem;
+
+  /* Focus ring (Requirement 17.9) */
+  --focus-ring-width: 3px;
+  --focus-ring-offset: 2px;
+  --focus-ring: var(--focus-ring-width) solid var(--color-focus);
+
+  /* Content widths (Requirement 19.5): 1200px, 720px */
+  --content-width: 75rem;
+  --form-width: 45rem;
+  --sidebar-width: 16rem;
+
+  /* Motion (Requirement 19.11): short feedback only */
+  --transition-duration: 120ms;
+  --transition-timing: ease-out;
+
+  /* Layering */
+  --z-header: 10;
+  --z-drawer: 30;
+  --z-backdrop: 20;
+  --z-skip-link: 100;
+}

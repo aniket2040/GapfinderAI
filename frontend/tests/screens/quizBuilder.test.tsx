@@ -56,7 +56,7 @@ function jsonResponse(body: unknown, status = 200): Response {
   return new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
 }
 
-type Responder = () => Response;
+type Responder = () => Response | Promise<Response>;
 
 const created = (body: Record<string, unknown> = {}): Responder => () =>
   jsonResponse(
@@ -77,10 +77,17 @@ const domainError = (status: number, code: string, message: string): Responder =
 class FakeBackend {
   /** Bodies of every request to the generate endpoint, in order. */
   readonly generateBodies: unknown[] = [];
+  readonly topicRequests: string[] = [];
   private readonly generateQueue: Responder[] = [];
+  private topicResponder: Responder = () => jsonResponse({ topics: [] });
 
   queueGenerate(...responders: Responder[]): this {
     this.generateQueue.push(...responders);
+    return this;
+  }
+
+  respondTopics(responder: Responder): this {
+    this.topicResponder = responder;
     return this;
   }
 
@@ -88,6 +95,10 @@ class FakeBackend {
     const url = new URL(String(input));
     if (url.pathname === "/api/auth/login") {
       return jsonResponse({ access_token: studentJwt(), refresh_token: "refresh-1", token_type: "bearer" });
+    }
+    if (url.pathname === "/api/topics") {
+      this.topicRequests.push(url.pathname);
+      return this.topicResponder();
     }
     if (url.pathname === GENERATE_PATH) {
       const raw = init?.body;
@@ -171,6 +182,96 @@ beforeEach(() => {
 afterEach(() => {
   localStorage.clear();
   sessionStorage.clear();
+});
+
+// ---------------------------------------------------------------------------
+// Guided topic selection and generation flow (Req 20.4-20.10)
+// ---------------------------------------------------------------------------
+
+describe("Quiz_Builder guided workflow", () => {
+  it("loads topics into the registry, reserves the topic area while loading and selects one loaded topic by default", async () => {
+    let resolveTopics: (response: Response) => void = () => undefined;
+    const backend = new FakeBackend().respondTopics(
+      () => new Promise<Response>((resolve) => { resolveTopics = resolve; }),
+    );
+
+    await renderBuilder(backend, emptyRegistry());
+
+    expect(await screen.findByTestId("quiz-topics-loading")).toHaveTextContent(/loading available topics/i);
+    resolveTopics(jsonResponse({ topics: [{ topic_id: ALGEBRA, topic_name: "Algebra" }] }));
+
+    const algebra = await screen.findByRole("checkbox", { name: "Algebra" });
+    await waitFor(() => expect(algebra).toBeChecked());
+    expect(backend.topicRequests).toEqual(["/api/topics"]);
+  });
+
+  it("keeps a merged multi-topic choice explicit", async () => {
+    const backend = new FakeBackend().respondTopics(() =>
+      jsonResponse({
+        topics: [
+          { topic_id: ALGEBRA, topic_name: "Algebra" },
+          { topic_id: BIOLOGY, topic_name: "Biology" },
+        ],
+      }),
+    );
+
+    await renderBuilder(backend, emptyRegistry());
+
+    const algebra = await screen.findByRole("checkbox", { name: "Algebra" });
+    expect(algebra).not.toBeChecked();
+    expect(topicBox("Biology")).not.toBeChecked();
+    expect(screen.getByRole("button", { name: "Select all" })).toBeEnabled();
+  });
+
+  it("groups the builder, offers Select all for multiple topics and keeps toggles in Advanced settings", async () => {
+    const backend = new FakeBackend();
+    const { user } = await renderBuilder(backend);
+
+    await screen.findByRole("checkbox", { name: "Algebra" });
+    expect(screen.getByRole("heading", { name: "Topics" })).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "Quiz length" })).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "Difficulty" })).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "Question types" })).toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: "Select all" }));
+    expect(topicBox("Algebra")).toBeChecked();
+    expect(topicBox("Biology")).toBeChecked();
+    expect(topicBox("Chemistry")).toBeChecked();
+
+    const advanced = screen.getByText("Advanced settings", { selector: "summary" }).parentElement;
+    if (!(advanced instanceof HTMLDetailsElement)) throw new Error("Advanced settings disclosure was not rendered");
+    expect(advanced.open).toBe(false);
+    await user.click(screen.getByText("Advanced settings", { selector: "summary" }));
+    expect(advanced.open).toBe(true);
+    expect(screen.getByLabelText("Proportional coverage of topics")).toBeChecked();
+    expect(screen.getByLabelText("Exclude questions I have already seen")).toBeChecked();
+  });
+
+  it("uses generation-specific pending and success actions", async () => {
+    let resolveGeneration: (response: Response) => void = () => undefined;
+    const backend = new FakeBackend().queueGenerate(
+      () => new Promise<Response>((resolve) => { resolveGeneration = resolve; }),
+    );
+    const { user } = await renderBuilder(backend);
+
+    await user.click(topicBox("Algebra"));
+    await submit(user);
+
+    expect(screen.getByRole("button", { name: "Generating quiz…" })).toBeDisabled();
+    expect(screen.getByTestId("pending-indicator")).toHaveTextContent(/generating quiz/i);
+    expect(screen.getByTestId("pending-indicator")).toHaveTextContent(/can take up to a minute/i);
+
+    resolveGeneration(jsonResponse({
+      quiz_id: QUIZ_ID,
+      title: "Algebra diagnostic",
+      requested_question_count: 10,
+      generated_question_count: 10,
+      is_partial: false,
+    }, 201));
+    const result = await screen.findByTestId("quiz-result");
+    expect(within(result).getByRole("link", { name: "Start quiz" })).toHaveAttribute("href", `/quizzes/${QUIZ_ID}`);
+    expect(within(result).getByText(/quiz ready/i)).toBeInTheDocument();
+  });
 });
 
 // ---------------------------------------------------------------------------
@@ -409,7 +510,7 @@ describe("Quiz_Builder success", () => {
     expect(screen.queryByTestId("quiz-partial")).toBeNull();
     expect(screen.queryByTestId("error-banner")).toBeNull();
 
-    await user.click(within(result).getByRole("link", { name: "Open quiz" }));
+    await user.click(within(result).getByRole("link", { name: "Start quiz" }));
     expect(await screen.findByTestId("landing")).toHaveTextContent(`player:/quizzes/${QUIZ_ID}`);
   });
 });
@@ -465,7 +566,7 @@ describe("Quiz_Builder partial response", () => {
     ]);
 
     // The quiz that was generated is still openable.
-    expect(screen.getByRole("link", { name: "Open quiz" })).toHaveAttribute("href", `/quizzes/${QUIZ_ID}`);
+    expect(screen.getByRole("link", { name: "Start quiz" })).toHaveAttribute("href", `/quizzes/${QUIZ_ID}`);
   });
 
   it("omits the lists that the partial response leaves empty (8.6)", async () => {

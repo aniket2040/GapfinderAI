@@ -1,28 +1,24 @@
 /**
  * Gap_Report_View (Req 10.1-10.13, 7.1).
  *
- * On open and on every change of the applied filters (read from the screen address) the
- * screen sends the gap analysis (a Slow_Call) and the gap trends in parallel, with `refresh`
- * omitted. "Recompute" sends the analysis again with `refresh=true` under its own request
- * key and replaces the shown report with the response.
- *
- * Request keys include the applied filters, so a new filter selection abandons the old
- * requests. The shown report and the shown trends are therefore kept in screen state: they
- * are replaced only by a successful response, so a failed Recompute or a failed request for
- * new filters keeps the previously loaded report on screen (Req 10.11) together with the
- * filters it was built with, and the error is shown through the Error_Presenter.
- *
- * Failure codes: `TOPICS_NOT_FOUND` offers a control that clears the topic selection
- * (Req 10.12), `GAP_ANALYSIS_UNAVAILABLE` offers a retry with the same parameters (Req 10.13).
+ * Analysis and trend requests run in parallel for the applied address filters. The screen keeps
+ * successful data visible when a refresh fails, while the presentation uses the shared minimalist
+ * page, toolbar, metric, notice, and responsive-table patterns.
  */
-import { useEffect, useId, useMemo, useRef, useState } from "react";
+import { useEffect, useId, useMemo, useRef, useState, type CSSProperties } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import type { GapAnalysisResponse, GapReportFilters, GapTrendsResponse, TopicGapResponse } from "@gapfinder/api-client";
 
+import { buttonClassName, Button } from "../../components/Button";
 import { Citations } from "../../components/Citations";
+import { EmptyState } from "../../components/EmptyState";
 import { FilterPanel, useAddressFilters, withoutFilterKeys } from "../../components/FilterPanel";
-import { LEVEL_LABELS, LevelBadge, levelLabel } from "../../components/LevelBadge";
+import { LevelBadge } from "../../components/LevelBadge";
+import { Notice } from "../../components/Notice";
+import { PageHeader } from "../../components/PageHeader";
 import { PendingIndicator } from "../../components/PendingIndicator";
+import { SectionCard } from "../../components/Card";
+import { Skeleton } from "../../components/Skeleton";
 import { encode, selectionsEqual, toRequestParams, type FilterSelection } from "../../logic/filters/filterCodec";
 import { formatLocalDateTime } from "../../logic/format/dates";
 import { topicLabel } from "../../logic/format/sort";
@@ -76,13 +72,26 @@ function wholeNumber(value: number | null | undefined): string {
 function Warnings({ warnings, testId }: { warnings: readonly string[] | null | undefined; testId: string }) {
   if (!warnings || warnings.length === 0) return null;
   return (
-    <>
+    <div className="gap-report__warnings">
       {warnings.map((warning, index) => (
-        <p key={index} role="status" data-testid={testId}>
+        <Notice key={index} variant="warning" role="status" title="Report warning" data-testid={testId}>
           {warning}
-        </p>
+        </Notice>
       ))}
-    </>
+    </div>
+  );
+}
+
+function ScoreMeter({ score }: { score: number | null | undefined }) {
+  if (typeof score !== "number" || !Number.isFinite(score)) return <span>No score yet</span>;
+  const bounded = Math.min(100, Math.max(0, score));
+  return (
+    <span className="gap-score-meter" aria-label={`${formatScoreOrNone(score)} score`}>
+      <span className="gap-score-meter__track" aria-hidden="true">
+        <span className="gap-score-meter__fill" style={{ width: `${bounded}%` } as CSSProperties} />
+      </span>
+      <span>{formatScoreOrNone(score)}</span>
+    </span>
   );
 }
 
@@ -204,21 +213,29 @@ export function GapReportScreen() {
   const selectedTopicName = selectedTopicId === null ? "" : nameFor(selectedTopicId);
 
   return (
-    <section aria-labelledby={headingId} data-testid="gap-report-screen">
-      <h1 id={headingId} tabIndex={-1}>
-        Gap report
-      </h1>
+    <section aria-labelledby={headingId} data-testid="gap-report-screen" className="page-shell page-shell--wide gap-report stack stack--lg">
+      <PageHeader
+        eyebrow="Diagnostic feedback"
+        title="Gap report"
+        description="Review the topics that need attention, then use the recommendations to plan your next study session."
+        titleProps={{ id: headingId, tabIndex: -1 }}
+        actions={
+          <Button type="button" variant="secondary" onClick={handleRecompute} disabled={recompute.submitDisabled || analysis.pending}>
+            Recompute
+          </Button>
+        }
+      />
 
-      <FilterPanel registry={registry} onRegistryChange={updateRegistry} onApply={handleApply} onClear={handleClear} />
-
-      <div>
-        <button type="button" onClick={handleRecompute} disabled={recompute.submitDisabled || analysis.pending}>
-          Recompute
-        </button>
-      </div>
+      <details className="gap-report__filters">
+        <summary>Filters</summary>
+        <FilterPanel registry={registry} onRegistryChange={updateRegistry} onApply={handleApply} onClear={handleClear} />
+      </details>
 
       {analysis.pending ? (
-        <PendingIndicator label="Loading gap report" slowCall slowCallMessage={analysis.slowCallMessage ?? undefined} />
+        <div className="gap-report__loading">
+          <PendingIndicator label="Loading gap report" slowCall slowCallMessage={analysis.slowCallMessage ?? undefined} />
+          {report === null ? <Skeleton variant="block" /> : null}
+        </div>
       ) : null}
       {recompute.pending ? (
         <PendingIndicator
@@ -240,22 +257,26 @@ export function GapReportScreen() {
       />
 
       {report !== null && body !== null ? (
-        <section aria-label="Gap analysis" data-testid="gap-analysis">
-          <p data-testid="gap-report-filters">{`Report filters: ${describeFilters(body.filters)}`}</p>
+        <section aria-label="Gap analysis" data-testid="gap-analysis" className="gap-report__analysis stack stack--lg">
+          <div className="gap-report__context card">
+            <div>
+              <p className="gap-report__context-label">Applied report scope</p>
+              <p data-testid="gap-report-filters" className="gap-report__context-value">{`Report filters: ${describeFilters(body.filters)}`}</p>
+            </div>
+            <div className="gap-report__context-meta">
+              <span data-testid="gap-cache-source">{cacheSourceLabel(report.response.cache?.source)}</span>
+              {generatedAt !== null ? <span data-testid="gap-generated-at">{`Generated: ${formatLocalDateTime(generatedAt)}`}</span> : null}
+            </div>
+          </div>
           {showsOtherFilters && (analysis.error !== null || recompute.error !== null) ? (
-            <p role="status" data-testid="gap-stale-notice">
+            <Notice variant="warning" role="status" data-testid="gap-stale-notice">
               {STALE_REPORT_NOTICE}
-            </p>
-          ) : null}
-
-          <p data-testid="gap-cache-source">{cacheSourceLabel(report.response.cache?.source)}</p>
-          {generatedAt !== null ? (
-            <p data-testid="gap-generated-at">{`Generated: ${formatLocalDateTime(generatedAt)}`}</p>
+            </Notice>
           ) : null}
 
           <Warnings warnings={body.warnings} testId="gap-warning" />
 
-          <dl data-testid="gap-summary" style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(9rem, 1fr))", gap: "0.5rem" }}>
+          <dl data-testid="gap-summary" className="grid grid--metrics gap-report__metric-grid">
             <SummaryItem id="topics" label="Topics" value={wholeNumber(summary?.topics)} />
             <SummaryItem id="answers" label="Answers" value={wholeNumber(summary?.answers)} />
             <SummaryItem id="attempts" label="Attempts" value={wholeNumber(summary?.attempts)} />
@@ -268,67 +289,88 @@ export function GapReportScreen() {
 
           {hasData ? (
             <>
-              <section aria-label="Topics by level" data-testid="gap-topic-groups">
+              <section aria-label="Topics by level" data-testid="gap-topic-groups" className="gap-report__topic-groups stack stack--lg">
                 {groups.map((group) => (
-                  <section key={group.level} aria-label={LEVEL_LABELS[group.level]} data-testid={`gap-group-${group.level}`}>
-                    <h2>
-                      <LevelBadge level={group.level} />
-                      {` ${group.topics.length}`}
-                    </h2>
-                    <ul>
-                      {group.topics.map((topic) => (
-                        <li key={topic.id} data-testid="gap-topic">
-                          <strong>{nameFor(topic.id, topic.name)}</strong>
-                          {`: ${formatScoreOrNone(topic.scorePct)}`}
-                          {topic.explanation !== "" ? <p>{topic.explanation}</p> : null}
-                          <button
-                            type="button"
-                            onClick={() => setSelectedTopicId(topic.id)}
-                            aria-label={`Show details for ${nameFor(topic.id, topic.name)}`}
-                          >
-                            Show details
-                          </button>
-                        </li>
-                      ))}
+                  <SectionCard
+                    key={group.level}
+                    headingId={`${headingId}-${group.level}`}
+                    title={<><LevelBadge level={group.level} />{` ${group.topics.length}`}</>}
+                    description={`${group.topics.length} ${group.topics.length === 1 ? "topic" : "topics"} in this level.`}
+                    data-testid={`gap-group-${group.level}`}
+                    className="gap-report__level-section"
+                  >
+                    <ul className="data-list gap-report__topic-list">
+                      {group.topics.map((topic) => {
+                        const name = nameFor(topic.id, topic.name);
+                        return (
+                          <li key={topic.id} data-testid="gap-topic" className="data-list__row gap-report__topic-row">
+                            <div className="data-list__main">
+                              <span className="data-list__primary">{name}</span>
+                              <span className="data-list__meta"><ScoreMeter score={topic.scorePct} /></span>
+                              {topic.explanation !== "" ? <p className="gap-report__topic-explanation">{topic.explanation}</p> : null}
+                            </div>
+                            <button
+                              type="button"
+                              className={buttonClassName({ variant: "secondary", size: "compact" })}
+                              onClick={() => setSelectedTopicId(topic.id)}
+                              aria-label={`Show details for ${name}`}
+                            >
+                              Show details
+                            </button>
+                          </li>
+                        );
+                      })}
                     </ul>
-                  </section>
+                  </SectionCard>
                 ))}
               </section>
 
-              <section aria-labelledby={`${headingId}-recommendations`} data-testid="gap-recommendations">
-                <h2 id={`${headingId}-recommendations`}>Recommendations</h2>
+              <SectionCard
+                title="Recommendations"
+                headingId={`${headingId}-recommendations`}
+                description="Work through the highest-priority recommendations first."
+                data-testid="gap-recommendations"
+                className="gap-report__recommendations"
+              >
                 {recommendations.length === 0 ? (
-                  <p data-testid="gap-no-recommendations">{NO_RECOMMENDATIONS_MESSAGE}</p>
+                  <p data-testid="gap-no-recommendations" className="gap-report__empty-copy">{NO_RECOMMENDATIONS_MESSAGE}</p>
                 ) : (
-                  <ol>
+                  <ol className="data-list gap-report__recommendation-list">
                     {recommendations.map((rec) => (
-                      <li key={rec.key} data-testid="gap-recommendation">
-                        <p>
-                          <span data-testid="gap-recommendation-priority">{rec.priority}</span>
-                          {" priority: "}
-                          <strong>{rec.title}</strong>
-                        </p>
-                        {rec.description !== "" ? <p>{rec.description}</p> : null}
-                        {rec.reason !== "" ? <p>{`Why: ${rec.reason}`}</p> : null}
-                        <Citations citations={rec.citations} />
+                      <li key={rec.key} data-testid="gap-recommendation" className="data-list__row gap-report__recommendation">
+                        <div className="data-list__main">
+                          <span className="gap-report__priority" data-testid="gap-recommendation-priority">{`${rec.priority} priority`}</span>
+                          <strong className="data-list__primary">{rec.title}</strong>
+                          {rec.description !== "" ? <p className="gap-report__recommendation-copy">{rec.description}</p> : null}
+                          {rec.reason !== "" ? <p className="data-list__meta">{`Why: ${rec.reason}`}</p> : null}
+                          <Citations citations={rec.citations} />
+                        </div>
                       </li>
                     ))}
                   </ol>
                 )}
-              </section>
+              </SectionCard>
             </>
           ) : (
-            <div data-testid="gap-no-data">
-              <p>{NO_DATA_MESSAGE}</p>
-              <Link to="/quizzes">Build a quiz</Link>
-            </div>
+            <EmptyState
+              title="Build your first gap report"
+              description={NO_DATA_MESSAGE}
+              data-testid="gap-no-data"
+              primaryAction={<Link to="/quizzes" className={buttonClassName({ variant: "primary" })}>Build a quiz</Link>}
+            />
           )}
         </section>
       ) : null}
 
-      <section aria-labelledby={`${headingId}-trends`} data-testid="gap-trends">
-        <h2 id={`${headingId}-trends`}>Trends</h2>
+      <SectionCard
+        title="Topic trends"
+        headingId={`${headingId}-trends`}
+        description="Compare the latest score and answered-question count for every topic in the current report scope."
+        data-testid="gap-trends"
+        className="gap-report__trends"
+      >
         {trends.pending ? <PendingIndicator label="Loading gap trends" /> : null}
+        {trends.pending && trendsShown === null ? <Skeleton variant="block" /> : null}
         <GapRequestFailure
           request={{ ...trends, retry: () => adoptTrends(trends.retry()) }}
           onClearTopics={clearTopicSelection}
@@ -338,43 +380,49 @@ export function GapReportScreen() {
           <>
             <Warnings warnings={trendsShown.warnings} testId="gap-trends-warning" />
             {(trendsShown.topics ?? []).length === 0 ? (
-              <p>No topic trends yet.</p>
+              <p className="gap-report__empty-copy">No topic trends yet.</p>
             ) : (
-              <table>
-                <caption>Topic trends</caption>
-                <thead>
-                  <tr>
-                    <th scope="col">Topic</th>
-                    <th scope="col">Level</th>
-                    <th scope="col">Score</th>
-                    <th scope="col">Answered</th>
-                    <th scope="col">Details</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {trendsShown.topics.map((topic) => (
-                    <tr key={topic.topic_id} data-testid="gap-trend-row">
-                      <td>{nameFor(topic.topic_id, topic.topic_name)}</td>
-                      <td>{levelLabel(topic.level)}</td>
-                      <td>{formatScoreOrNone(topic.score_pct)}</td>
-                      <td>{wholeNumber(topic.answered)}</td>
-                      <td>
-                        <button
-                          type="button"
-                          onClick={() => setSelectedTopicId(topic.topic_id)}
-                          aria-label={`Show details for ${nameFor(topic.topic_id, topic.topic_name)}`}
-                        >
-                          Show details
-                        </button>
-                      </td>
+              <div className="table-wrap" role="region" aria-label="Topic trends table" tabIndex={0}>
+                <table className="data-table data-table--stacked gap-report__trend-table">
+                  <caption>Topic trends</caption>
+                  <thead>
+                    <tr>
+                      <th scope="col">Topic</th>
+                      <th scope="col">Level</th>
+                      <th scope="col">Score</th>
+                      <th scope="col">Answered</th>
+                      <th scope="col">Details</th>
                     </tr>
-                  ))}
-                </tbody>
-              </table>
+                  </thead>
+                  <tbody>
+                    {trendsShown.topics.map((topic) => {
+                      const name = nameFor(topic.topic_id, topic.topic_name);
+                      return (
+                        <tr key={topic.topic_id} data-testid="gap-trend-row">
+                          <th scope="row" data-label="Topic">{name}</th>
+                          <td data-label="Level"><LevelBadge level={topic.level} /></td>
+                          <td data-label="Score"><ScoreMeter score={topic.score_pct} /></td>
+                          <td data-label="Answered" className="data-table__numeric">{wholeNumber(topic.answered)}</td>
+                          <td data-label="Details" className="data-table__actions">
+                            <button
+                              type="button"
+                              className={buttonClassName({ variant: "secondary", size: "compact" })}
+                              onClick={() => setSelectedTopicId(topic.topic_id)}
+                              aria-label={`Show details for ${name}`}
+                            >
+                              Show details
+                            </button>
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
             )}
           </>
         ) : null}
-      </section>
+      </SectionCard>
 
       {selectedTopicId !== null ? (
         <TopicDetailPanel
@@ -392,9 +440,9 @@ export function GapReportScreen() {
 
 function SummaryItem({ id, label, value }: { id: string; label: string; value: string }) {
   return (
-    <div data-testid={`gap-summary-${id}`}>
-      <dt>{label}</dt>
-      <dd style={{ margin: 0, fontWeight: 600 }}>{value}</dd>
+    <div data-testid={`gap-summary-${id}`} className="card metric-card gap-report__metric-card">
+      <dt className="metric-card__label">{label}</dt>
+      <dd className="metric-card__value">{value}</dd>
     </div>
   );
 }

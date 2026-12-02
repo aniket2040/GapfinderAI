@@ -1,25 +1,24 @@
 /**
- * Quiz_Builder screen (Req 7.7, 8.1-8.11, 5.2).
+ * Quiz_Builder screen (Req 7.7, 8.1-8.11, 5.2, 20.4-20.10).
  *
- * The user selects 1 to 50 topics from the Topic_Registry, a question count, an optional
- * title, difficulty and question type shares (live sums, each group must add up to 100)
- * and two toggles. A valid submit sends one Slow_Call (`POST /api/quizzes/generate`).
- *
- * Screen-specific codes never reach the generic error table (design, "Resolution order"):
- * `INSUFFICIENT_CONTENT`, `TOPICS_NOT_FOUND` and `QUIZ_GENERATION_UNAVAILABLE` are turned
- * into an outcome inside the request function, so the form values stay unchanged and no
- * "not found" screen is shown. Every other failure goes through `useRequest` and
- * `ErrorBanner`.
+ * The builder refreshes the Current_User Topic_Registry from `GET /api/topics` on entry,
+ * then keeps the familiar registry and manual-id fallback available. A valid submit sends one
+ * Slow_Call (`POST /api/quizzes/generate`) and preserves the configured settings for retry.
  */
-import { useId, useRef, useState, type FormEvent } from "react";
+import { useEffect, useId, useRef, useState, type FormEvent } from "react";
 import { Link } from "react-router-dom";
 import type { QuizGenerateResponse } from "@gapfinder/api-client";
 
+import { Button, buttonClassName } from "../../components/Button";
 import { ErrorBanner } from "../../components/ErrorBanner";
 import { FieldError, fieldErrorProps } from "../../components/FieldError";
 import { EMPTY_REGISTRY_MESSAGE } from "../../components/FilterPanel/FilterPanel";
 import { ManualTopicForm } from "../../components/ManualTopicForm";
 import { PendingIndicator } from "../../components/PendingIndicator";
+import { PageHeader } from "../../components/PageHeader";
+import { SectionCard } from "../../components/Card";
+import { Notice } from "../../components/Notice";
+import { Skeleton } from "../../components/Skeleton";
 import { topicLabel } from "../../logic/format/sort";
 import {
   buildGenerateRequest,
@@ -43,6 +42,7 @@ import {
   registryKey,
   remove,
   saveTopicRegistry,
+  upsertFromResponse,
   type TopicRegistryState,
 } from "../../stores/topicRegistry";
 
@@ -99,7 +99,7 @@ function sharesToInputs(a: number, b: number, c: number): ShareInputs {
 }
 
 export function QuizBuilderScreen() {
-  const { user, getClient } = useSession();
+  const { user, getClient, manager } = useSession();
   const userId = user?.id ?? "";
   const baseId = useId();
   const topicsId = `${baseId}-topics`;
@@ -111,7 +111,9 @@ export function QuizBuilderScreen() {
   const [registry, setRegistry] = useState<TopicRegistryState>(() =>
     userId === "" ? emptyRegistry() : loadTopicRegistry(userId),
   );
+  const registryRef = useRef(registry);
   const [selected, setSelected] = useState<string[]>([]);
+  const [topicsLoading, setTopicsLoading] = useState(userId !== "");
   const [showManualForm, setShowManualForm] = useState(false);
   const [questionCount, setQuestionCount] = useState("10");
   const [title, setTitle] = useState("");
@@ -133,6 +135,59 @@ export function QuizBuilderScreen() {
   const [excludeSeen, setExcludeSeen] = useState(true);
   const [localErrors, setLocalErrors] = useState<QuizFormErrors>({});
   const [outcome, setOutcome] = useState<GenerateOutcome | null>(null);
+
+  useEffect(() => {
+    if (userId === "") {
+      const next = emptyRegistry();
+      registryRef.current = next;
+      setRegistry(next);
+      setSelected([]);
+      setTopicsLoading(false);
+      return;
+    }
+
+    const controller = new AbortController();
+    let active = true;
+    const stored = loadTopicRegistry(userId);
+    registryRef.current = stored;
+    setRegistry(stored);
+    // Wait for topic discovery to settle before applying the one-topic default.
+    // A cached singleton may become a multi-topic choice once the server list merges.
+    setSelected([]);
+    setTopicsLoading(true);
+
+    void manager
+      .getClient()
+      .listTopics({ signal: controller.signal })
+      .then(({ topics }) => {
+        if (!active) return;
+        let next = registryRef.current;
+        for (const topic of topics) {
+          next = upsertFromResponse(next, topic.topic_id, topic.topic_name);
+        }
+        registryRef.current = next;
+        saveTopicRegistry(userId, next);
+        setRegistry(next);
+      })
+      .catch(() => {
+        // Cached topics remain usable if discovery is temporarily unavailable.
+      })
+      .finally(() => {
+        if (!active) return;
+        // Default only after merging the server response. This preserves an explicit
+        // user choice made while loading and keeps multi-topic choices unselected.
+        const available = listSorted(registryRef.current);
+        setSelected((currentSelection) =>
+          currentSelection.length === 0 && available.length === 1 ? [available[0].id] : currentSelection,
+        );
+        setTopicsLoading(false);
+      });
+
+    return () => {
+      active = false;
+      controller.abort();
+    };
+  }, [manager, userId]);
 
   // The body of the last valid submit. The request function reads it, so a retry resends it.
   const bodyRef = useRef<GenerateRequestBody | null>(null);
@@ -158,6 +213,7 @@ export function QuizBuilderScreen() {
   const { pending, submitDisabled, retryDisabled, error } = request;
 
   function updateRegistry(next: TopicRegistryState): void {
+    registryRef.current = next;
     setRegistry(next);
     if (userId !== "") saveTopicRegistry(userId, next);
   }
@@ -167,6 +223,11 @@ export function QuizBuilderScreen() {
       const without = current.filter((value) => registryKey(value) !== registryKey(id));
       return checked ? [...without, id] : without;
     });
+  }
+
+  function selectAllTopics(): void {
+    // A generate request accepts at most 50 distinct topics (Req 8.1).
+    setSelected(rows.slice(0, 50).map((entry) => entry.id));
   }
 
   function removeFromRegistry(id: string): void {
@@ -242,165 +303,238 @@ export function QuizBuilderScreen() {
   const rows = listSorted(registry);
   const selectedKeys = new Set(selected.map(registryKey));
   const created = outcome?.kind === "created" ? outcome.response : null;
+  const canSelectAll = rows.length > 1;
 
   return (
-    <section aria-labelledby={`${baseId}-heading`} data-testid="quiz-builder-screen">
-      <h1 id={`${baseId}-heading`} tabIndex={-1}>
-        Build a quiz
-      </h1>
+    <section className="page-shell page-shell--form quiz-builder" aria-labelledby={`${baseId}-heading`} data-testid="quiz-builder-screen">
+      <PageHeader
+        eyebrow="Generate quiz"
+        title="Build a quiz"
+        titleProps={{ id: `${baseId}-heading`, tabIndex: -1 }}
+        description="Choose the topics and question mix for your diagnostic quiz."
+      />
 
-      <form onSubmit={handleSubmit} noValidate aria-label="Quiz settings" data-testid="quiz-builder-form">
-        <fieldset id={topicsId} data-testid="quiz-topics" {...fieldErrorProps(topicsId, topicsError)}>
-          <legend>Topics</legend>
-          {rows.length === 0 ? (
-            <p data-testid="quiz-empty-registry">{EMPTY_REGISTRY_MESSAGE}</p>
-          ) : (
-            <ul style={{ listStyle: "none", margin: 0, padding: 0 }}>
-              {rows.map((entry) => {
-                const controlId = `${baseId}-topic-${registryKey(entry.id)}`;
-                return (
-                  <li key={registryKey(entry.id)}>
-                    <input
-                      id={controlId}
-                      type="checkbox"
-                      checked={selectedKeys.has(registryKey(entry.id))}
-                      onChange={(e) => toggleTopic(entry.id, e.target.checked)}
-                    />
-                    <label htmlFor={controlId}>{topicLabel(entry)}</label>
-                    {entry.source === "manual" ? (
-                      <button type="button" onClick={() => removeFromRegistry(entry.id)}>
-                        {`Remove ${topicLabel(entry)}`}
-                      </button>
-                    ) : null}
-                  </li>
-                );
-              })}
-            </ul>
-          )}
-          {showManualForm ? null : (
-            <button type="button" onClick={() => setShowManualForm(true)}>
+      <form onSubmit={handleSubmit} noValidate aria-label="Quiz settings" data-testid="quiz-builder-form" className="stack stack--lg">
+        <SectionCard
+          title="Topics"
+          headingId={`${topicsId}-heading`}
+          description="Choose the material you want to test."
+          actions={
+            canSelectAll ? (
+              <div className="action-cluster">
+                <Button variant="quiet" onClick={selectAllTopics} disabled={selected.length === Math.min(rows.length, 50)}>
+                  {rows.length > 50 ? "Select first 50" : "Select all"}
+                </Button>
+                {selected.length > 0 ? (
+                  <Button variant="quiet" onClick={() => setSelected([])}>
+                    Clear selection
+                  </Button>
+                ) : null}
+              </div>
+            ) : null
+          }
+          className="quiz-builder__section"
+        >
+          <fieldset id={topicsId} data-testid="quiz-topics" className="fieldset quiz-builder__topics" {...fieldErrorProps(topicsId, topicsError)}>
+            <legend className="visually-hidden">Topics</legend>
+            {topicsLoading && rows.length === 0 ? (
+              <div className="quiz-builder__topic-loading" data-testid="quiz-topics-loading">
+                <PendingIndicator label="Loading available topics" />
+                <Skeleton variant="line" lines={3} />
+              </div>
+            ) : rows.length === 0 ? (
+              <div className="quiz-builder__topic-empty" data-testid="quiz-empty-registry">
+                <p>{EMPTY_REGISTRY_MESSAGE}</p>
+                <Link to="/materials" className={buttonClassName({ variant: "primary" })}>
+                  Upload material
+                </Link>
+              </div>
+            ) : (
+              <ul className="quiz-builder__topic-list" aria-label="Available topics">
+                {rows.map((entry) => {
+                  const controlId = `${baseId}-topic-${registryKey(entry.id)}`;
+                  return (
+                    <li key={registryKey(entry.id)} className="quiz-builder__topic-item">
+                      <label className="choice" htmlFor={controlId}>
+                        <input
+                          id={controlId}
+                          type="checkbox"
+                          checked={selectedKeys.has(registryKey(entry.id))}
+                          onChange={(e) => toggleTopic(entry.id, e.target.checked)}
+                        />
+                        <span className="choice__text">
+                          <span>{topicLabel(entry)}</span>
+                          {entry.source === "manual" ? <span className="choice__description">Added manually</span> : null}
+                        </span>
+                      </label>
+                      {entry.source === "manual" ? (
+                        <Button variant="quiet" size="compact" onClick={() => removeFromRegistry(entry.id)}>
+                          {`Remove ${topicLabel(entry)}`}
+                        </Button>
+                      ) : null}
+                    </li>
+                  );
+                })}
+              </ul>
+            )}
+            {topicsLoading && rows.length > 0 ? <PendingIndicator label="Refreshing available topics" /> : null}
+          </fieldset>
+          <FieldError controlId={topicsId} message={topicsError} />
+          <details className="quiz-builder__manual-topic">
+            <summary>Advanced topic options</summary>
+            <p>Know a topic id that is not listed? You can add it manually.</p>
+            <Button variant="secondary" onClick={() => setShowManualForm(true)}>
               Add topic by id
-            </button>
-          )}
-        </fieldset>
-        <FieldError controlId={topicsId} message={topicsError} />
+            </Button>
+          </details>
+        </SectionCard>
 
-        <div>
-          <label htmlFor={countId}>Number of questions (1 to 100)</label>
-          <input
-            id={countId}
-            type="text"
-            inputMode="numeric"
-            value={questionCount}
-            autoComplete="off"
-            onChange={(e) => setQuestionCount(e.target.value)}
-            {...fieldErrorProps(countId, countError)}
+        <SectionCard
+          title="Quiz length"
+          headingId={`${countId}-heading`}
+          description="Set the number of questions and an optional title."
+          className="quiz-builder__section"
+        >
+          <div className="field">
+            <label htmlFor={countId} className="field__label">Number of questions (1 to 100)</label>
+            <input
+              id={countId}
+              className="input"
+              type="text"
+              inputMode="numeric"
+              value={questionCount}
+              autoComplete="off"
+              onChange={(e) => setQuestionCount(e.target.value)}
+              {...fieldErrorProps(countId, countError)}
+            />
+            <FieldError controlId={countId} message={countError} />
+          </div>
+
+          <div className="field">
+            <label htmlFor={titleId} className="field__label">Title (optional)</label>
+            <input
+              id={titleId}
+              className="input"
+              type="text"
+              value={title}
+              autoComplete="off"
+              onChange={(e) => setTitle(e.target.value)}
+              aria-describedby={titleError ? `${titleId}-error` : undefined}
+              aria-invalid={titleError ? true : undefined}
+            />
+            <p className="field__description">{`${title.length} of ${MAX_QUIZ_TITLE_LENGTH} characters`}</p>
+            <FieldError controlId={titleId} message={titleError} />
+          </div>
+        </SectionCard>
+
+        <SectionCard title="Difficulty" headingId={`${difficultyId}-heading`} className="quiz-builder__section">
+          <ShareGroup
+            id={difficultyId}
+            legend="Difficulty shares (%)"
+            sum={difficultySum}
+            error={difficultyError}
+            fields={[
+              { name: "Easy", value: difficulty.a, onChange: (v) => setDifficulty((s) => ({ ...s, a: v })) },
+              { name: "Medium", value: difficulty.b, onChange: (v) => setDifficulty((s) => ({ ...s, b: v })) },
+              { name: "Hard", value: difficulty.c, onChange: (v) => setDifficulty((s) => ({ ...s, c: v })) },
+            ]}
           />
-          <FieldError controlId={countId} message={countError} />
-        </div>
+        </SectionCard>
 
-        <div>
-          <label htmlFor={titleId}>Title (optional)</label>
-          <input
-            id={titleId}
-            type="text"
-            value={title}
-            autoComplete="off"
-            onChange={(e) => setTitle(e.target.value)}
-            aria-describedby={titleError ? `${titleId}-error` : undefined}
-            aria-invalid={titleError ? true : undefined}
+        <SectionCard title="Question types" headingId={`${typeId}-heading`} className="quiz-builder__section">
+          <ShareGroup
+            id={typeId}
+            legend="Question type shares (%)"
+            sum={typeSum}
+            error={typeError}
+            fields={[
+              { name: "Multiple choice", value: types.a, onChange: (v) => setTypes((s) => ({ ...s, a: v })) },
+              { name: "Short answer", value: types.b, onChange: (v) => setTypes((s) => ({ ...s, b: v })) },
+              { name: "True/false", value: types.c, onChange: (v) => setTypes((s) => ({ ...s, c: v })) },
+            ]}
           />
-          <p style={{ margin: 0 }}>{`${title.length} of ${MAX_QUIZ_TITLE_LENGTH} characters`}</p>
-          <FieldError controlId={titleId} message={titleError} />
-        </div>
+        </SectionCard>
 
-        <ShareGroup
-          id={difficultyId}
-          legend="Difficulty shares (%)"
-          sum={difficultySum}
-          error={difficultyError}
-          fields={[
-            { name: "Easy", value: difficulty.a, onChange: (v) => setDifficulty((s) => ({ ...s, a: v })) },
-            { name: "Medium", value: difficulty.b, onChange: (v) => setDifficulty((s) => ({ ...s, b: v })) },
-            { name: "Hard", value: difficulty.c, onChange: (v) => setDifficulty((s) => ({ ...s, c: v })) },
-          ]}
-        />
-        <ShareGroup
-          id={typeId}
-          legend="Question type shares (%)"
-          sum={typeSum}
-          error={typeError}
-          fields={[
-            { name: "Multiple choice", value: types.a, onChange: (v) => setTypes((s) => ({ ...s, a: v })) },
-            { name: "Short answer", value: types.b, onChange: (v) => setTypes((s) => ({ ...s, b: v })) },
-            { name: "True/false", value: types.c, onChange: (v) => setTypes((s) => ({ ...s, c: v })) },
-          ]}
-        />
+        <details className="quiz-builder__advanced-settings">
+          <summary>Advanced settings</summary>
+          <div className="quiz-builder__advanced-content">
+            <label className="choice" htmlFor={`${baseId}-coverage`}>
+              <input
+                id={`${baseId}-coverage`}
+                type="checkbox"
+                checked={proportionalCoverage}
+                onChange={(e) => setProportionalCoverage(e.target.checked)}
+              />
+              <span className="choice__text">Proportional coverage of topics</span>
+            </label>
+            <label className="choice" htmlFor={`${baseId}-exclude-seen`}>
+              <input
+                id={`${baseId}-exclude-seen`}
+                type="checkbox"
+                checked={excludeSeen}
+                onChange={(e) => setExcludeSeen(e.target.checked)}
+              />
+              <span className="choice__text">Exclude questions I have already seen</span>
+            </label>
+          </div>
+        </details>
 
-        <div>
-          <input
-            id={`${baseId}-coverage`}
-            type="checkbox"
-            checked={proportionalCoverage}
-            onChange={(e) => setProportionalCoverage(e.target.checked)}
-          />
-          <label htmlFor={`${baseId}-coverage`}>Proportional coverage of topics</label>
+        <div className="quiz-builder__actions">
+          <Button type="submit" variant="primary" disabled={submitDisabled}>
+            {pending ? "Generating quiz…" : "Generate quiz"}
+          </Button>
+          {pending ? <PendingIndicator label="Generating quiz" slowCall slowCallMessage={request.slowCallMessage ?? undefined} /> : null}
         </div>
-        <div>
-          <input
-            id={`${baseId}-exclude-seen`}
-            type="checkbox"
-            checked={excludeSeen}
-            onChange={(e) => setExcludeSeen(e.target.checked)}
-          />
-          <label htmlFor={`${baseId}-exclude-seen`}>Exclude questions I have already seen</label>
-        </div>
-
-        <button type="submit" disabled={submitDisabled}>
-          Generate quiz
-        </button>
       </form>
 
       {showManualForm ? (
-        <ManualTopicForm
-          registry={registry}
-          onRegistryChange={updateRegistry}
-          onAdded={handleAdded}
-          onCancel={() => setShowManualForm(false)}
-        />
+        <section className="quiz-builder__manual-form" aria-label="Manual topic entry">
+          <ManualTopicForm
+            registry={registry}
+            onRegistryChange={updateRegistry}
+            onAdded={handleAdded}
+            onCancel={() => setShowManualForm(false)}
+          />
+        </section>
       ) : null}
-
-      {pending ? <PendingIndicator label="Generating quiz" slowCall slowCallMessage={request.slowCallMessage ?? undefined} /> : null}
 
       <ErrorBanner error={error} onRetry={() => void send("retry")} retryDisabled={pending} />
 
       {outcome?.kind === "insufficientContent" ? (
-        <div role="alert" data-testid="quiz-insufficient-content">
+        <Notice variant="warning" role="alert" data-testid="quiz-insufficient-content" action={<Link to="/materials" className={buttonClassName({ variant: "secondary" })}>Go to Materials</Link>}>
           <p>{INSUFFICIENT_CONTENT_MESSAGE}</p>
-          <Link to="/materials">Go to Materials</Link>
-        </div>
+        </Notice>
       ) : null}
 
       {outcome?.kind === "topicsNotFound" ? (
-        <p role="alert" data-testid="quiz-topics-not-found">
-          {TOPICS_NOT_FOUND_MESSAGE}
-        </p>
+        <Notice variant="error" role="alert" data-testid="quiz-topics-not-found">
+          <p>{TOPICS_NOT_FOUND_MESSAGE}</p>
+        </Notice>
       ) : null}
 
       {outcome?.kind === "unavailable" ? (
-        <div role="alert" data-testid="quiz-generation-unavailable">
+        <Notice
+          variant="warning"
+          role="alert"
+          data-testid="quiz-generation-unavailable"
+          action={<Button variant="secondary" onClick={() => void send("retry")} disabled={retryDisabled}>Retry</Button>}
+        >
           <p>{QUIZ_GENERATION_UNAVAILABLE_MESSAGE}</p>
-          <button type="button" onClick={() => void send("retry")} disabled={retryDisabled}>
-            Retry
-          </button>
-        </div>
+        </Notice>
       ) : null}
 
       {created ? (
-        <section aria-label="Generated quiz" data-testid="quiz-result">
-          <h2>{created.title}</h2>
-          <p>{`${created.generated_question_count} questions generated.`}</p>
-          <Link to={`/quizzes/${created.quiz_id}`}>Open quiz</Link>
+        <SectionCard
+          title={created.title}
+          headingId={`${baseId}-result-heading`}
+          description={`${created.generated_question_count} questions generated.`}
+          actions={<Link to={`/quizzes/${created.quiz_id}`} className={buttonClassName({ variant: "primary" })}>Start quiz</Link>}
+          data-testid="quiz-result"
+          className="quiz-builder__result"
+        >
+          <Notice variant="success" label="Quiz ready">
+            Your quiz is ready. Start it when you are prepared to answer the questions.
+          </Notice>
 
           {created.is_partial ? (
             <div data-testid="quiz-partial">
@@ -409,9 +543,7 @@ export function QuizBuilderScreen() {
               </p>
               {(created.warnings ?? []).length > 0 ? (
                 <ul aria-label="Warnings" data-testid="quiz-warnings">
-                  {(created.warnings ?? []).map((warning, index) => (
-                    <li key={index}>{warning}</li>
-                  ))}
+                  {(created.warnings ?? []).map((warning, index) => <li key={index}>{warning}</li>)}
                 </ul>
               ) : null}
               {(created.failed_slots ?? []).length > 0 ? (
@@ -430,7 +562,7 @@ export function QuizBuilderScreen() {
               ) : null}
             </div>
           ) : null}
-        </section>
+        </SectionCard>
       ) : null}
     </section>
   );
@@ -453,25 +585,32 @@ interface ShareGroupProps {
 /** Three share inputs with a live sum (Req 8.2, 8.3). */
 function ShareGroup({ id, legend, sum, error, fields }: ShareGroupProps) {
   return (
-    <fieldset id={id} {...fieldErrorProps(id, error)}>
-      <legend>{legend}</legend>
-      {fields.map((field) => {
-        const controlId = `${id}-${field.name.toLowerCase().replace(/[^a-z]+/g, "-")}`;
-        return (
-          <div key={field.name}>
-            <label htmlFor={controlId}>{field.name}</label>
-            <input
-              id={controlId}
-              type="text"
-              inputMode="numeric"
-              value={field.value}
-              autoComplete="off"
-              onChange={(e) => field.onChange(e.target.value)}
-            />
-          </div>
-        );
-      })}
-      <p aria-live="polite" data-testid={`${id}-sum`} style={sum === 100 ? undefined : { color: "#8a1c1c" }}>
+    <fieldset id={id} className="fieldset quiz-builder__share-group" {...fieldErrorProps(id, error)}>
+      <legend className="fieldset__legend">{legend}</legend>
+      <div className="quiz-builder__share-fields">
+        {fields.map((field) => {
+          const controlId = `${id}-${field.name.toLowerCase().replace(/[^a-z]+/g, "-")}`;
+          return (
+            <div key={field.name} className="field">
+              <label htmlFor={controlId} className="field__label">{field.name}</label>
+              <input
+                id={controlId}
+                className="input"
+                type="text"
+                inputMode="numeric"
+                value={field.value}
+                autoComplete="off"
+                onChange={(e) => field.onChange(e.target.value)}
+              />
+            </div>
+          );
+        })}
+      </div>
+      <p
+        aria-live="polite"
+        data-testid={`${id}-sum`}
+        className={`quiz-builder__share-sum${sum === 100 ? "" : " quiz-builder__share-sum--invalid"}`}
+      >
         {`Total: ${sum}% (must be 100%)`}
       </p>
       <FieldError controlId={id} message={error} />

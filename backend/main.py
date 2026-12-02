@@ -23,6 +23,7 @@ from backend.api.routes import (
     quizzes,
     tasks,
     teacher,
+    topics,
 )
 from backend.core.cache import close_cache
 from backend.services.task_service import close_task_service
@@ -94,6 +95,7 @@ def create_app() -> FastAPI:
     # API routes (remaining routers are added as they are implemented)
     app.include_router(auth.router, prefix="/api")
     app.include_router(materials.router, prefix="/api")
+    app.include_router(topics.router, prefix="/api")
     app.include_router(quizzes.router, prefix="/api")
     app.include_router(attempts.router, prefix="/api")
     app.include_router(gaps.router, prefix="/api")

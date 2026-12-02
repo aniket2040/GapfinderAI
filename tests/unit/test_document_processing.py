@@ -34,6 +34,7 @@ from backend.infrastructure.vector_store import (
     VectorStoreError,
 )
 from backend.models.document import ContentChunk, Document, DocumentType, UploadStatus
+from backend.models.topic import MappingMethod, Topic, TopicContentMapping
 from backend.models.user import User, UserRole
 from backend.services import document_processing as dp
 from backend.services.document_processing import (
@@ -55,10 +56,11 @@ def _jsonb_as_json_on_sqlite(type_, compiler, **kw):  # pragma: no cover - DDL h
 
 def _sqlite_metadata() -> MetaData:
     metadata = MetaData()
-    for name in ("users", "documents", "content_chunks"):
+    for name in ("users", "documents", "content_chunks", "topics", "topic_content_mappings"):
         table = Base.metadata.tables[name].to_metadata(metadata)
         table.c.id.server_default = None
-        table.c.metadata.server_default = None
+        if "metadata" in table.c:
+            table.c.metadata.server_default = None
         for index in list(table.indexes):
             if index.dialect_options["postgresql"].get("using") == "gin":
                 table.indexes.discard(index)
@@ -255,6 +257,15 @@ async def test_processes_document_into_chunks_and_embeddings(
     assert saved.upload_status == UploadStatus.COMPLETED
     assert saved.processing_error is None
     assert saved.processed_at is not None
+
+    async with factory() as check:
+        topics = list((await check.scalars(select(Topic).where(Topic.user_id == doc.user_id))).all())
+        mappings = list((await check.scalars(select(TopicContentMapping))).all())
+    assert len(topics) == 1
+    assert topics[0].name == "Biology Notes"
+    assert {mapping.chunk_id for mapping in mappings} == {chunk.id for chunk in chunks}
+    assert {mapping.topic_id for mapping in mappings} == {topics[0].id}
+    assert {mapping.mapping_method for mapping in mappings} == {MappingMethod.KEYWORD}
 
 
 async def test_preserves_document_metadata(factory, session, storage, chunker):

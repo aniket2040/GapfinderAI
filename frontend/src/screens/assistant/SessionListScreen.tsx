@@ -2,21 +2,18 @@
  * Assistant session list (Req 13.1, 13.2, 13.3).
  *
  * Lists the Current_User's sessions newest first in pages of 50, with a control that loads the
- * next page. Each row shows the topic name from the Topic_Registry (or "No topic"), the start
- * date and time and an "Active" or "Ended" label, and opens the chat.
- *
- * A new session is created with no topic or one topic of the Topic_Registry and is added at the
- * top of the list before the chat opens with an empty conversation. A topic that is not in the
- * registry, or the code `ASSISTANT_NOT_FOUND`, shows an error asking for a registry topic, leaves
- * the list unchanged and keeps the selection. The code is handled here and never reaches the
- * generic error table.
+ * next page. A new session can use no topic or one Topic_Registry topic.
  */
 import { useEffect, useId, useRef, useState, type FormEvent } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import type { AssistantSession, SessionListResponse } from "@gapfinder/api-client";
 
+import { Button } from "../../components/Button";
+import { Card } from "../../components/Card";
+import { EmptyState } from "../../components/EmptyState";
 import { ErrorBanner } from "../../components/ErrorBanner";
 import { FieldError, fieldErrorProps } from "../../components/FieldError";
+import { PageHeader } from "../../components/PageHeader";
 import { PendingIndicator } from "../../components/PendingIndicator";
 import {
   appendSessions,
@@ -59,7 +56,6 @@ export function SessionListScreen() {
   const [topicId, setTopicId] = useState("");
   const [topicError, setTopicError] = useState<string | null>(null);
 
-  // Inputs of the last run. The request functions read them, so a retry resends the same call.
   const offsetRef = useRef(0);
   const topicRef = useRef<string | null>(null);
 
@@ -96,7 +92,6 @@ export function SessionListScreen() {
     return () => {
       active = false;
     };
-    // `applyPage` only calls state setters.
   }, [runList]);
 
   function loadMore(): void {
@@ -135,90 +130,108 @@ export function SessionListScreen() {
   const shownTopicError = topicError ?? serverTopicError;
 
   return (
-    <section aria-labelledby={`${baseId}-heading`} data-testid="assistant-session-list">
-      <h1 id={`${baseId}-heading`} tabIndex={-1}>
-        Assistant
-      </h1>
-
-      <form onSubmit={handleCreate} noValidate aria-label="Start a session" data-testid="assistant-new-session-form">
-        <h2>Start a new session</h2>
-        <div>
-          <label htmlFor={topicSelectId}>Topic</label>
-          <select
-            id={topicSelectId}
-            value={topicId}
-            onChange={(event) => {
-              setTopicId(event.target.value);
-              setTopicError(null);
-            }}
-            {...fieldErrorProps(topicSelectId, shownTopicError)}
-          >
-            <option value="">{NO_TOPIC_LABEL}</option>
-            {entries.map((entry) => (
-              <option key={entry.id} value={entry.id}>
-                {topicLabel(entry)}
-              </option>
-            ))}
-          </select>
-          <FieldError controlId={topicSelectId} message={shownTopicError} />
-        </div>
-        <button type="submit" disabled={create.submitDisabled}>
-          Start session
-        </button>
-      </form>
-      {create.pending ? <PendingIndicator label="Starting session" /> : null}
-      <ErrorBanner
-        error={create.error}
-        onRetry={() => void create.retry().then(applyCreated)}
-        retryDisabled={create.retryDisabled}
+    <section className="assistant-session-list stack stack--lg" aria-labelledby={`${baseId}-heading`} data-testid="assistant-session-list">
+      <PageHeader
+        eyebrow="Topic assistant"
+        title="Assistant"
+        titleProps={{ id: `${baseId}-heading`, tabIndex: -1 }}
+        description="Ask focused questions about your study materials and keep each topic in its own conversation."
       />
 
-      <h2>Your sessions</h2>
-      {firstLoadPending ? <PendingIndicator label="Loading sessions" /> : null}
-      <ErrorBanner
-        error={list.error}
-        onRetry={() => void list.retry().then(applyPage)}
-        retryDisabled={list.retryDisabled}
-      />
-      {list.error !== null && list.error.kind !== "serviceUnavailable" && list.error.kind !== "network" ? (
-        <button
-          type="button"
-          disabled={list.retryDisabled}
-          onClick={() => void list.retry().then(applyPage)}
-        >
-          Retry loading sessions
-        </button>
-      ) : null}
+      <div className="assistant-session-list__layout">
+        <Card as="section" className="assistant-session-list__create" aria-labelledby={`${baseId}-new-session-heading`}>
+          <div className="assistant-session-list__section-heading">
+            <h2 id={`${baseId}-new-session-heading`}>Start a new session</h2>
+            <p>Choose a topic to keep the conversation focused, or leave it unselected.</p>
+          </div>
+          <form onSubmit={handleCreate} noValidate aria-label="Start a session" data-testid="assistant-new-session-form" className="assistant-session-list__form">
+            <div className="field">
+              <label className="field__label" htmlFor={topicSelectId}>Topic</label>
+              <select
+                id={topicSelectId}
+                className="select"
+                value={topicId}
+                onChange={(event) => {
+                  setTopicId(event.target.value);
+                  setTopicError(null);
+                }}
+                {...fieldErrorProps(topicSelectId, shownTopicError)}
+              >
+                <option value="">{NO_TOPIC_LABEL}</option>
+                {entries.map((entry) => (
+                  <option key={entry.id} value={entry.id}>
+                    {topicLabel(entry)}
+                  </option>
+                ))}
+              </select>
+              <FieldError controlId={topicSelectId} message={shownTopicError} />
+            </div>
+            <div className="action-cluster">
+              <Button type="submit" disabled={create.submitDisabled}>Start session</Button>
+            </div>
+          </form>
+          {create.pending ? <PendingIndicator label="Starting session" /> : null}
+          <ErrorBanner
+            error={create.error}
+            onRetry={() => void create.retry().then(applyCreated)}
+            retryDisabled={create.retryDisabled}
+          />
+        </Card>
 
-      {sessions.length === 0 && list.status === "success" ? (
-        <p data-testid="assistant-session-list-empty">{EMPTY_SESSION_LIST_MESSAGE}</p>
-      ) : null}
+        <section className="assistant-session-list__sessions" aria-labelledby={`${baseId}-sessions-heading`}>
+          <div className="assistant-session-list__section-heading">
+            <h2 id={`${baseId}-sessions-heading`}>Your sessions</h2>
+            <p>Recent conversations remain available to revisit.</p>
+          </div>
+          {firstLoadPending ? <PendingIndicator label="Loading sessions" /> : null}
+          <ErrorBanner
+            error={list.error}
+            onRetry={() => void list.retry().then(applyPage)}
+            retryDisabled={list.retryDisabled}
+          />
+          {list.error !== null && list.error.kind !== "serviceUnavailable" && list.error.kind !== "network" ? (
+            <Button type="button" variant="secondary" disabled={list.retryDisabled} onClick={() => void list.retry().then(applyPage)}>
+              Retry loading sessions
+            </Button>
+          ) : null}
 
-      {sessions.length > 0 ? (
-        <ul aria-label="Sessions" data-testid="assistant-sessions">
-          {sessions.map((session) => {
-            const entry = session.topic_id ? getEntry(registry, session.topic_id) : undefined;
-            const state: ChatLocationState = { session };
-            return (
-              <li key={session.id} data-testid="assistant-session-item">
-                <Link to={`/assistant/${session.id}`} state={state}>
-                  {entry ? topicLabel(entry) : NO_TOPIC_LABEL}
-                </Link>
-                {session.started_at ? <span>{`, started ${formatLocalDateTime(session.started_at)}`}</span> : null}
-                <span>{`, `}</span>
-                <span data-testid="assistant-session-status">{isSessionActive(session) ? "Active" : "Ended"}</span>
-              </li>
-            );
-          })}
-        </ul>
-      ) : null}
+          {sessions.length === 0 && list.status === "success" ? (
+            <EmptyState title="No sessions yet" description={EMPTY_SESSION_LIST_MESSAGE} headingLevel={3} data-testid="assistant-session-list-empty" />
+          ) : null}
 
-      {hasMore ? (
-        <button type="button" onClick={loadMore} disabled={list.pending || list.submitDisabled}>
-          Load more sessions
-        </button>
-      ) : null}
-      {list.pending && sessions.length > 0 ? <PendingIndicator label="Loading sessions" /> : null}
+          {sessions.length > 0 ? (
+            <ul className="assistant-session-list__rows" aria-label="Sessions" data-testid="assistant-sessions">
+              {sessions.map((session) => {
+                const entry = session.topic_id ? getEntry(registry, session.topic_id) : undefined;
+                const state: ChatLocationState = { session };
+                const active = isSessionActive(session);
+                return (
+                  <li key={session.id} className="assistant-session-row" data-testid="assistant-session-item">
+                    <div className="assistant-session-row__main">
+                      <Link className="assistant-session-row__link" to={`/assistant/${session.id}`} state={state}>
+                        {entry ? topicLabel(entry) : NO_TOPIC_LABEL}
+                      </Link>
+                      <span className="assistant-session-row__meta">
+                        {session.started_at ? `Started ${formatLocalDateTime(session.started_at)}` : "Start time unavailable"}
+                      </span>
+                    </div>
+                    <span className={`assistant-session-row__status ${active ? "assistant-session-row__status--active" : "assistant-session-row__status--ended"}`} data-testid="assistant-session-status">
+                      {active ? "Active" : "Ended"}
+                    </span>
+                  </li>
+                );
+              })}
+            </ul>
+          ) : null}
+
+          {hasMore ? (
+            <Button type="button" variant="secondary" onClick={loadMore} disabled={list.pending || list.submitDisabled}>
+              Load more sessions
+            </Button>
+          ) : null}
+          {list.pending && sessions.length > 0 ? <PendingIndicator label="Loading sessions" /> : null}
+        </section>
+      </div>
     </section>
   );
 }

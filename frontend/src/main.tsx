@@ -1,5 +1,7 @@
 import { createRoot } from "react-dom/client";
 
+import "./styles/index.css";
+
 import { App, createAppSessionManager } from "./App";
 import { createAppRouter } from "./routing/routes";
 import { createScreenElements } from "./routing/screenElements";

@@ -12,6 +12,7 @@
  */
 import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { MemoryRouter } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import { SessionProvider } from "../../src/session/SessionProvider";
@@ -120,9 +121,11 @@ async function signedInManager(backend: FakeBackend, userId: string): Promise<Se
 
 function renderScreen(manager: SessionManager, pollIntervalMs?: number) {
   return render(
-    <SessionProvider manager={manager}>
-      <MaterialUploaderScreen {...(pollIntervalMs === undefined ? {} : { pollIntervalMs })} />
-    </SessionProvider>,
+    <MemoryRouter>
+      <SessionProvider manager={manager}>
+        <MaterialUploaderScreen {...(pollIntervalMs === undefined ? {} : { pollIntervalMs })} />
+      </SessionProvider>
+    </MemoryRouter>,
   );
 }
 
@@ -166,12 +169,20 @@ afterEach(() => {
 // Tests
 // ---------------------------------------------------------------------------
 
-describe("MaterialUploaderScreen: initial state and notice (Req 6.6)", () => {
-  it("shows the processing notice and an empty history, with the upload control disabled", async () => {
+describe("MaterialUploaderScreen: initial state and notice (Req 6.1, 6.6, 19.6-19.10)", () => {
+  it("shows the bounded upload area, the exact document choices, processing explanation and empty history", async () => {
     const backend = new FakeBackend();
     renderScreen(await signedInManager(backend, USER_A));
 
+    expect(screen.getByRole("heading", { name: "Upload material" })).toBeInTheDocument();
     expect(screen.getByTestId("processing-notice")).toHaveTextContent(PROCESSING_NOTICE);
+    expect(fileInput().closest(".material-upload__drop-area")).not.toBeNull();
+    expect(within(typeSelect()).getAllByRole("option").map((option) => option.textContent)).toEqual([
+      "Choose a document type",
+      "Syllabus",
+      "Notes",
+      "Past paper",
+    ]);
     expect(screen.getByTestId("upload-history-empty")).toBeInTheDocument();
     expect(typeSelect().value).toBe("");
     expect(uploadButton()).toBeDisabled();
@@ -204,7 +215,8 @@ describe("MaterialUploaderScreen: 202 success (Req 6.4)", () => {
       "Syllabus",
       formatFileSize(2048),
       formatLocalDateTime("2024-05-01T10:00:00Z"),
-      "processing",
+      "ProcessingTopics become available after processing completes.",
+      "",
     ]);
     expect(cells[2]).toHaveTextContent("2.0 KB");
 
@@ -499,7 +511,7 @@ function serverDocument(entry: UploadEntry, status: string, overrides: Record<st
 
 const listOf = (...documents: unknown[]): Responder => () => jsonResponse({ documents }, 200);
 const statusTexts = (): (string | null)[] =>
-  historyRows().map((row) => within(row).getAllByRole("cell")[4]?.textContent ?? null);
+  historyRows().map((row) => row.querySelector(".badge")?.textContent ?? null);
 
 describe("MaterialUploaderScreen: processing status from the server (Req 6.13, 6.14)", () => {
   it("shows completed, failed with its reason, and processing for each stored upload", async () => {
@@ -519,12 +531,19 @@ describe("MaterialUploaderScreen: processing status from the server (Req 6.13, 6
 
     await waitFor(() =>
       expect(statusTexts()).toEqual([
-        "completed",
-        "failed: No text could be found in this document.",
-        "processing",
+        "Completed",
+        "Failed",
+        "Processing",
       ]),
     );
     expect(screen.getByTestId("upload-failure-reason")).toHaveTextContent("No text could be found in this document.");
+    expect(within(historyRows()[0] as HTMLElement).getByText("This material is ready to use in a quiz.")).toBeInTheDocument();
+    expect(within(historyRows()[2] as HTMLElement).getByText("Topics become available after processing completes.")).toBeInTheDocument();
+    expect(screen.getByRole("table")).toHaveClass("data-table--stacked");
+    const buildQuiz = within(historyRows()[0] as HTMLElement).getByRole("link", { name: "Build a quiz" });
+    expect(buildQuiz).toHaveAttribute("href", "/quizzes");
+    expect(within(historyRows()[1] as HTMLElement).queryByRole("link", { name: "Build a quiz" })).toBeNull();
+    expect(within(historyRows()[2] as HTMLElement).queryByRole("link", { name: "Build a quiz" })).toBeNull();
     expect(screen.queryByTestId("upload-status-refresh-failed")).toBeNull();
   });
 
@@ -541,7 +560,7 @@ describe("MaterialUploaderScreen: processing status from the server (Req 6.13, 6
     const backend = new FakeBackend().on(LIST_PATH, respond("processing"), respond("processing"), respond("completed"));
     renderScreen(await signedInManager(backend, USER_A), 20);
 
-    await waitFor(() => expect(statusTexts()).toEqual(["completed"]));
+    await waitFor(() => expect(statusTexts()).toEqual(["Completed"]));
     expect(calls).toBe(3);
 
     // No further requests once nothing is processing.
@@ -574,7 +593,7 @@ describe("MaterialUploaderScreen: processing status from the server (Req 6.13, 6
     await pickAndUpload(user, makeFile());
 
     await waitFor(() =>
-      expect(statusTexts()).toEqual(["failed: Processing failed due to an internal error. Please try again later."]),
+      expect(statusTexts()).toEqual(["Failed"]),
     );
   });
 
@@ -584,7 +603,7 @@ describe("MaterialUploaderScreen: processing status from the server (Req 6.13, 6
     renderScreen(await signedInManager(backend, USER_A), 60_000);
 
     expect(await screen.findByTestId("upload-status-refresh-failed")).toHaveTextContent(STATUS_REFRESH_FAILED_MESSAGE);
-    expect(statusTexts()).toEqual(["processing"]);
+    expect(statusTexts()).toEqual(["Processing"]);
   });
 
   it("marks an upload the server does not list as unavailable", async () => {

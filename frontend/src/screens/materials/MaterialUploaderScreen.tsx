@@ -1,38 +1,29 @@
 /**
- * Material_Uploader_UI (Req 6.1-6.12).
+ * Material_Uploader_UI (Req 6.1-6.14, 20.2-20.3).
  *
- * The user picks one file and a document type (none preselected) and uploads it with
- * `POST /api/materials/upload`. The upload control is disabled while no file or no document
- * type is chosen (6.10) and while a request is pending or a 429 countdown runs (4.4, 5.4).
- *
- * Screen-specific outcomes never reach the generic error table. The request function turns
- * them into an outcome, so the form values follow the requirement of each branch:
- * - 202 with an upload response: entry added to the Upload_History, picker and type cleared (6.4).
- * - 2xx that is not a valid upload response: "unexpected server response", history, file and
- *   type unchanged (6.5).
- * - 413: size limit from `max_size_bytes` (50 MB when absent), file and type kept (6.7).
- * - 415: formats from `supported_formats` (PDF, TXT and DOCX when absent), type kept, file
- *   cleared (6.12).
- * - 503 `PROCESSING_UNAVAILABLE`: "saved but could not be queued", file picker cleared (6.8).
- * Every other failure goes through `useRequest` and `ErrorBanner`.
- *
- * Limitation: `GapFinderClient.uploadMaterial` resolves with the response body and does not
- * expose the HTTP status. A 2xx other than 202 is therefore recognised by its body: a
- * response that is not a complete upload response with status `processing` counts as
- * unexpected (6.5).
+ * The browser keeps a per-user upload history while the server remains the source of truth for
+ * processing states. This screen deliberately keeps its upload, validation, status-refresh, and
+ * error semantics separate from the presentation of the guided material-to-quiz workflow.
  */
 import { useCallback, useEffect, useId, useRef, useState, type ChangeEvent, type FormEvent } from "react";
+import { Link } from "react-router-dom";
 import type { DocumentSummary, DocumentType, DocumentUploadResponse } from "@gapfinder/api-client";
 
+import { Button, buttonClassName } from "../../components/Button/Button";
 import { ErrorBanner } from "../../components/ErrorBanner";
 import { FieldError, fieldErrorProps } from "../../components/FieldError";
+import { Notice } from "../../components/Notice/Notice";
+import { PageHeader } from "../../components/PageHeader/PageHeader";
 import { PendingIndicator } from "../../components/PendingIndicator";
+import { SectionCard } from "../../components/Card/Card";
+import { StatusBadge } from "../../components/StatusBadge/StatusBadge";
 import { bytesToMegabytes, formatFileSize } from "../../logic/format/bytes";
 import { formatLocalDateTime } from "../../logic/format/dates";
 import {
   needsStatusPolling,
   resolveUploads,
   uploadStatusLabel,
+  type UploadDisplayStatus,
 } from "../../logic/uploads/resolveUploadStatus";
 import {
   ALLOWED_UPLOAD_EXTENSIONS,
@@ -65,6 +56,7 @@ const DEFAULT_MAX_MB = bytesToMegabytes(MAX_UPLOAD_BYTES);
 const DEFAULT_FORMATS: readonly string[] = ["PDF", "TXT", "DOCX"];
 const ACCEPT = ALLOWED_UPLOAD_EXTENSIONS.join(",");
 const REQUEST_KEY = "materials:upload";
+const QUIZ_BUILDER_PATH = "/quizzes";
 
 export const DOCUMENT_TYPE_OPTIONS: ReadonlyArray<{ value: DocumentType; label: string }> = [
   { value: "syllabus", label: "Syllabus" },
@@ -121,15 +113,19 @@ function isAcceptedUpload(value: unknown): value is DocumentUploadResponse {
   );
 }
 
-/** Maps the errors with a screen-specific meaning to an outcome. Returns `null` for all others. */
+/** Maps errors with screen-specific meanings to outcomes. All other errors use ErrorBanner. */
 function outcomeForError(err: unknown): UploadOutcome | null {
   if (!isRecord(err) || typeof err.status !== "number") return null;
   const detail = isRecord(err.detail) ? err.detail : {};
   if (err.status === 413) return { kind: "tooLarge", message: tooLargeMessage(detail.max_size_bytes) };
-  if (err.status === 415) {
-    return { kind: "unsupported", message: unsupportedFormatMessage(detail.supported_formats) };
-  }
+  if (err.status === 415) return { kind: "unsupported", message: unsupportedFormatMessage(detail.supported_formats) };
   if (err.status === 503 && err.code === "PROCESSING_UNAVAILABLE") return { kind: "processingUnavailable" };
+  return null;
+}
+
+function statusDescription(status: UploadDisplayStatus): string | null {
+  if (status === "processing") return "Topics become available after processing completes.";
+  if (status === "completed") return "This material is ready to use in a quiz.";
   return null;
 }
 
@@ -147,22 +143,20 @@ export function MaterialUploaderScreen({
   const baseId = useId();
   const fileId = `${baseId}-file`;
   const typeId = `${baseId}-type`;
+  const uploadHeadingId = `${baseId}-upload-heading`;
+  const historyHeadingId = `${baseId}-history-heading`;
 
   const [file, setFile] = useState<File | null>(null);
   const [documentType, setDocumentType] = useState<DocumentType | "">("");
   const [fileError, setFileError] = useState<string | undefined>(undefined);
   const [outcome, setOutcome] = useState<UploadOutcome | null>(null);
   const [stored, setStored] = useState<{ userId: string; list: UploadEntry[] } | null>(null);
-  // The user's documents as the server reports them. `null` until the first list arrives.
   const [documents, setDocuments] = useState<{ userId: string; list: DocumentSummary[] } | null>(null);
   const [statusRefreshFailed, setStatusRefreshFailed] = useState(false);
   const mountedRef = useRef(true);
   const fileInputRef = useRef<HTMLInputElement>(null);
-
-  // The input of the last valid submit. The request function reads it, so a retry resends it.
   const submissionRef = useRef<Submission | null>(null);
 
-  // Only the entries of the signed-in user are shown (Req 6.9).
   const history = stored !== null && stored.userId === userId ? stored.list : loadUploadHistory(userId);
   const serverDocuments = documents !== null && documents.userId === userId ? documents.list : null;
   const resolved = resolveUploads(history, serverDocuments);
@@ -175,7 +169,7 @@ export function MaterialUploaderScreen({
     };
   }, []);
 
-  /** Loads the server's view of the user's documents. Failures keep the last known list. */
+  /** Loads the server's view of documents. Failure retains the last known state (Req 6.14). */
   const refreshStatuses = useCallback(async (): Promise<void> => {
     if (userId === "") return;
     try {
@@ -188,7 +182,6 @@ export function MaterialUploaderScreen({
     }
   }, [getClient, userId]);
 
-  // Load the statuses when the screen opens, then keep asking while an upload is processing.
   useEffect(() => {
     void refreshStatuses();
   }, [refreshStatuses]);
@@ -273,7 +266,6 @@ export function MaterialUploaderScreen({
       case "uploaded":
         if (userId !== "") {
           setStored({ userId, list: addUpload(userId, result.entry) });
-          // Show the new upload as processing at once; the next status check replaces it.
           setDocuments((previous) =>
             previous !== null && previous.userId === userId
               ? { userId, list: [result.document, ...previous.list] }
@@ -301,8 +293,7 @@ export function MaterialUploaderScreen({
 
   function handleSubmit(event: FormEvent<HTMLFormElement>): void {
     event.preventDefault();
-    if (pending || submitDisabled) return;
-    if (file === null || documentType === "") return;
+    if (pending || submitDisabled || file === null || documentType === "") return;
 
     const result = validateFile(file.name, file.size);
     if (!result.ok) {
@@ -320,113 +311,137 @@ export function MaterialUploaderScreen({
   const uploadDisabled = file === null || documentType === "" || submitDisabled;
 
   return (
-    <section aria-labelledby={`${baseId}-heading`} data-testid="material-uploader-screen">
-      <h1 id={`${baseId}-heading`} tabIndex={-1}>
-        Materials
-      </h1>
+    <section className="page-shell page-shell--form stack stack--lg" aria-labelledby={`${baseId}-heading`} data-testid="material-uploader-screen">
+      <PageHeader
+        eyebrow="Study materials"
+        title="Upload material"
+        titleProps={{ id: `${baseId}-heading`, tabIndex: -1 }}
+        description="Add a syllabus, notes, or a past paper to ground your next quiz."
+      />
 
-      <p data-testid="processing-notice">{PROCESSING_NOTICE}</p>
+      <Notice variant="neutral" title="Processing updates automatically" data-testid="processing-notice">
+        {PROCESSING_NOTICE}
+      </Notice>
 
-      <form onSubmit={handleSubmit} noValidate aria-label="Upload a study material" data-testid="upload-form">
-        <div>
-          <label htmlFor={fileId}>File (PDF, TXT or DOCX, up to 50 MB)</label>
-          <input
-            id={fileId}
-            ref={fileInputRef}
-            type="file"
-            accept={ACCEPT}
-            onChange={handleFileChange}
-            {...fieldErrorProps(fileId, shownFileError)}
-          />
-          <FieldError controlId={fileId} message={shownFileError} />
-        </div>
+      <SectionCard
+        title="Add a study material"
+        headingId={uploadHeadingId}
+        description="Choose one file and its document type. PDF, TXT and DOCX files up to 50 MB are supported."
+        className="material-upload"
+      >
+        <form onSubmit={handleSubmit} noValidate aria-label="Upload a study material" data-testid="upload-form" className="material-upload__form">
+          <div className="field material-upload__drop-area">
+            <label className="field__label" htmlFor={fileId}>File</label>
+            <p className="field__description">PDF, TXT or DOCX. Maximum file size: 50 MB.</p>
+            <input
+              id={fileId}
+              ref={fileInputRef}
+              className="input material-upload__file-input"
+              type="file"
+              accept={ACCEPT}
+              onChange={handleFileChange}
+              {...fieldErrorProps(fileId, shownFileError)}
+            />
+            {file !== null && fileError === undefined ? <p className="material-upload__selected-file">Selected: {file.name}</p> : null}
+            <FieldError controlId={fileId} message={shownFileError} />
+          </div>
 
-        <div>
-          <label htmlFor={typeId}>Document type</label>
-          <select
-            id={typeId}
-            value={documentType}
-            onChange={handleTypeChange}
-            {...fieldErrorProps(typeId, typeError)}
-          >
-            <option value="">Choose a document type</option>
-            {DOCUMENT_TYPE_OPTIONS.map((option) => (
-              <option key={option.value} value={option.value}>
-                {option.label}
-              </option>
-            ))}
-          </select>
-          <FieldError controlId={typeId} message={typeError} />
-        </div>
-
-        <button type="submit" disabled={uploadDisabled}>
-          Upload
-        </button>
-      </form>
-
-      {pending ? <PendingIndicator label="Uploading" /> : null}
-
-      <ErrorBanner error={error} onRetry={() => void send("retry")} retryDisabled={pending} />
-
-      {outcome?.kind === "uploaded" ? (
-        <p role="status" data-testid="upload-success">
-          {`${outcome.entry.fileName} was uploaded and is being processed.`}
-        </p>
-      ) : null}
-      {outcome?.kind === "unexpected" ? (
-        <p role="alert" data-testid="upload-unexpected">
-          {UNEXPECTED_RESPONSE_MESSAGE}
-        </p>
-      ) : null}
-      {outcome?.kind === "tooLarge" ? (
-        <p role="alert" data-testid="upload-too-large">
-          {outcome.message}
-        </p>
-      ) : null}
-      {outcome?.kind === "unsupported" ? (
-        <p role="alert" data-testid="upload-unsupported">
-          {outcome.message}
-        </p>
-      ) : null}
-      {outcome?.kind === "processingUnavailable" ? (
-        <p role="alert" data-testid="upload-processing-unavailable">
-          {PROCESSING_UNAVAILABLE_MESSAGE}
-        </p>
-      ) : null}
-
-      <section aria-labelledby={`${baseId}-history-heading`} data-testid="upload-history">
-        <h2 id={`${baseId}-history-heading`}>Upload history</h2>
-        {statusRefreshFailed ? <p data-testid="upload-status-refresh-failed">{STATUS_REFRESH_FAILED_MESSAGE}</p> : null}
-        {history.length === 0 ? (
-          <p data-testid="upload-history-empty">No uploads yet.</p>
-        ) : (
-          <table>
-            <thead>
-              <tr>
-                <th scope="col">File name</th>
-                <th scope="col">Document type</th>
-                <th scope="col">Size</th>
-                <th scope="col">Uploaded</th>
-                <th scope="col">Status</th>
-              </tr>
-            </thead>
-            <tbody>
-              {resolved.map(({ entry, status, error: failure }, index) => (
-                <tr key={`${entry.uploadedAt}-${index}`} data-testid="upload-history-row">
-                  <td>{entry.fileName}</td>
-                  <td>{documentTypeLabel(entry.documentType)}</td>
-                  <td>{formatFileSize(entry.fileSizeBytes)}</td>
-                  <td>{formatLocalDateTime(entry.uploadedAt)}</td>
-                  <td data-status={status}>
-                    {uploadStatusLabel(status)}
-                    {failure !== null ? <small data-testid="upload-failure-reason">{`: ${failure}`}</small> : null}
-                  </td>
-                </tr>
+          <div className="field">
+            <label className="field__label" htmlFor={typeId}>Document type</label>
+            <select
+              id={typeId}
+              className="select"
+              value={documentType}
+              onChange={handleTypeChange}
+              {...fieldErrorProps(typeId, typeError)}
+            >
+              <option value="">Choose a document type</option>
+              {DOCUMENT_TYPE_OPTIONS.map((option) => (
+                <option key={option.value} value={option.value}>
+                  {option.label}
+                </option>
               ))}
-            </tbody>
-          </table>
+            </select>
+            <FieldError controlId={typeId} message={typeError} />
+          </div>
+
+          <div className="action-cluster material-upload__actions">
+            <Button type="submit" disabled={uploadDisabled}>Upload</Button>
+          </div>
+        </form>
+
+        {pending ? <PendingIndicator label="Uploading material" /> : null}
+        <ErrorBanner error={error} onRetry={() => void send("retry")} retryDisabled={pending} />
+
+        {outcome?.kind === "uploaded" ? (
+          <Notice variant="success" title="Upload started" role="status" data-testid="upload-success">
+            {`${outcome.entry.fileName} was uploaded and is being processed.`}
+          </Notice>
+        ) : null}
+        {outcome?.kind === "unexpected" ? <Notice variant="error" role="alert" data-testid="upload-unexpected">{UNEXPECTED_RESPONSE_MESSAGE}</Notice> : null}
+        {outcome?.kind === "tooLarge" ? <Notice variant="error" role="alert" data-testid="upload-too-large">{outcome.message}</Notice> : null}
+        {outcome?.kind === "unsupported" ? <Notice variant="error" role="alert" data-testid="upload-unsupported">{outcome.message}</Notice> : null}
+        {outcome?.kind === "processingUnavailable" ? (
+          <Notice variant="error" role="alert" data-testid="upload-processing-unavailable">{PROCESSING_UNAVAILABLE_MESSAGE}</Notice>
+        ) : null}
+      </SectionCard>
+
+      <SectionCard
+        title="Processing history"
+        headingId={historyHeadingId}
+        description="Track every file you uploaded in this browser."
+        data-testid="upload-history"
+        className="material-history"
+      >
+        {statusRefreshFailed ? <Notice variant="warning" data-testid="upload-status-refresh-failed">{STATUS_REFRESH_FAILED_MESSAGE}</Notice> : null}
+        {history.length === 0 ? (
+          <p data-testid="upload-history-empty" className="material-history__empty">No uploads yet. Add your first study material above.</p>
+        ) : (
+          <div className="table-wrap" role="region" aria-labelledby={historyHeadingId} tabIndex={0}>
+            <table className="data-table data-table--stacked">
+              <caption className="visually-hidden">Uploaded study materials and their processing status</caption>
+              <thead>
+                <tr>
+                  <th scope="col">File name</th>
+                  <th scope="col">Document type</th>
+                  <th scope="col">Size</th>
+                  <th scope="col">Uploaded</th>
+                  <th scope="col">Status</th>
+                  <th scope="col">Next step</th>
+                </tr>
+              </thead>
+              <tbody>
+                {resolved.map(({ entry, status, error: failure }, index) => {
+                  const label = uploadStatusLabel(status);
+                  const description = statusDescription(status);
+                  return (
+                    <tr key={`${entry.uploadedAt}-${index}`} data-testid="upload-history-row">
+                      <td data-label="File name">{entry.fileName}</td>
+                      <td data-label="Document type">{documentTypeLabel(entry.documentType)}</td>
+                      <td data-label="Size" className="data-table__numeric">{formatFileSize(entry.fileSizeBytes)}</td>
+                      <td data-label="Uploaded">{formatLocalDateTime(entry.uploadedAt)}</td>
+                      <td data-label="Status" data-status={status}>
+                        <div className="material-history__status">
+                          <StatusBadge status={label} />
+                          {description ? <span className="material-history__status-description">{description}</span> : null}
+                          {failure !== null ? <small data-testid="upload-failure-reason">{`: ${failure}`}</small> : null}
+                        </div>
+                      </td>
+                      <td data-label="Next step" className="data-table__actions">
+                        {status === "completed" ? (
+                          <Link to={QUIZ_BUILDER_PATH} className={buttonClassName({ variant: "primary", size: "compact" })}>
+                            Build a quiz
+                          </Link>
+                        ) : null}
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
         )}
-      </section>
+      </SectionCard>
     </section>
   );
 }

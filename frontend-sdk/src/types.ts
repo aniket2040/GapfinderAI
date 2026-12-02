@@ -698,6 +698,16 @@ export interface TokenResponse {
   expires_in: number;
 }
 
+export interface TopicSummary {
+  topic_id: Uuid;
+  topic_name: string;
+  full_path?: string | null;
+  source_document_id?: Uuid | null;
+}
+
+export interface TopicListResponse {
+  topics: TopicSummary[];
+}
 export interface TopicGapResponse {
   topic_id: Uuid;
   topic: JsonObject;

@@ -20,10 +20,10 @@
 import { useContext, useState, type ReactNode } from "react";
 import { Navigate, useLocation } from "react-router-dom";
 
-import { PendingIndicator } from "../components/PendingIndicator";
 import { useSession } from "../session/SessionProvider";
 import type { SessionState } from "../session/SessionManager";
 import { ForbiddenScreen } from "../screens/shared/ForbiddenScreen";
+import { RestoringScreen } from "../screens/shared/RouteState";
 import { STUDENT_HOME_PATH, homePathFor, isTeacherRole, type ScreenAccess } from "./paths";
 import { addressOf, readReturnAddress, resolvePostSignInPath, signInPathFor } from "./returnAddress";
 import { ScreenTitle, SignOutIntentContext } from "./screenContext";
@@ -101,7 +101,7 @@ export function RouteGuard({ access, children, honorReturnAddress = true }: Rout
 
   switch (decision.kind) {
     case "pending":
-      return <PendingIndicator label="Restoring your session" />;
+      return <RestoringScreen />;
     case "redirect":
       return <Navigate to={decision.to} replace />;
     case "forbidden":

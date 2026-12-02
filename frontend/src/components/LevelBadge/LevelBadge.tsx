@@ -1,9 +1,9 @@
 /**
  * Level badge (Req 17.7): shows a Level with a fixed text label in addition to color.
  * The backend sends levels as strings; any value other than weak, medium or strong
- * is shown as "Insufficient data".
+ * is shown as "Insufficient data". Styling reuses the shared `.badge` class.
  */
-import type { CSSProperties } from "react";
+import { cx } from "../classNames";
 
 export type LevelKey = "weak" | "medium" | "strong" | "insufficient_data";
 
@@ -12,14 +12,6 @@ export const LEVEL_LABELS: Readonly<Record<LevelKey, string>> = {
   medium: "Medium",
   strong: "Strong",
   insufficient_data: "Insufficient data",
-};
-
-/** Text and fill colors with a contrast ratio of at least 4.5:1 (Req 17.8). */
-const LEVEL_COLORS: Readonly<Record<LevelKey, { color: string; background: string }>> = {
-  weak: { color: "#8a1c1c", background: "#fde8e8" },
-  medium: { color: "#6b4a00", background: "#fff4d6" },
-  strong: { color: "#14532d", background: "#def5e5" },
-  insufficient_data: { color: "#37474f", background: "#eceff1" },
 };
 
 export function normalizeLevel(level: string | null | undefined): LevelKey {
@@ -36,18 +28,9 @@ export interface LevelBadgeProps {
 
 export function LevelBadge({ level }: LevelBadgeProps) {
   const key = normalizeLevel(level);
-  const { color, background } = LEVEL_COLORS[key];
-  const style: CSSProperties = {
-    display: "inline-block",
-    padding: "0.125rem 0.5rem",
-    borderRadius: "0.25rem",
-    border: `1px solid ${color}`,
-    color,
-    background,
-    fontWeight: 600,
-  };
+  // Colors come from the `.badge--level-*` classes (components.css); the text label always shows.
   return (
-    <span data-level={key} style={style}>
+    <span className={cx("badge", `badge--level-${key}`)} data-level={key}>
       {LEVEL_LABELS[key]}
     </span>
   );

@@ -18,6 +18,7 @@ import { useEffect, useId, useRef, useState, type FormEvent } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { ApiError, type RegisterRequest } from "@gapfinder/api-client";
 
+import { Button } from "../../components/Button";
 import { ErrorBanner } from "../../components/ErrorBanner";
 import { FieldError, fieldErrorProps } from "../../components/FieldError";
 import { PendingIndicator } from "../../components/PendingIndicator";
@@ -27,6 +28,7 @@ import { validatePassword } from "../../logic/validators/password";
 import { useRequest } from "../../requests/useRequest";
 import { SIGN_IN_PATH } from "../../routing/paths";
 import { useSession } from "../../session/SessionProvider";
+import { AuthLayout } from "./AuthLayout";
 import { AuthTextField } from "./AuthTextField";
 
 /** Req 1.6. */
@@ -138,14 +140,27 @@ export function RegisterScreen() {
   const roleError = server.role;
 
   return (
-    <section aria-labelledby={`${baseId}-heading`} data-testid="register-screen">
-      <h1 id={`${baseId}-heading`} tabIndex={-1}>
-        Create an account
-      </h1>
-
+    <AuthLayout
+      headingId={`${baseId}-heading`}
+      title="Create an account"
+      description="Start with your email, a password and your name."
+      testId="register-screen"
+      switchPrompt={
+        <>
+          {"Already have an account? "}
+          <Link to={SIGN_IN_PATH}>Sign in</Link>
+        </>
+      }
+    >
       <ErrorBanner error={error} onRetry={() => void send("retry")} retryDisabled={retryDisabled} />
 
-      <form onSubmit={handleSubmit} noValidate aria-label="Create an account" data-testid="register-form">
+      <form
+        onSubmit={handleSubmit}
+        noValidate
+        aria-label="Create an account"
+        data-testid="register-form"
+        className="auth-form"
+      >
         <AuthTextField
           ref={emailRef}
           id={emailId}
@@ -178,46 +193,43 @@ export function RegisterScreen() {
           error={fullNameError}
         />
 
-        <fieldset id={roleId} style={{ marginBottom: "0.75rem" }} {...fieldErrorProps(roleId, roleError)}>
-          <legend>Role</legend>
-          <div>
-            <input
-              ref={studentRef}
-              id={`${roleId}-student`}
-              type="radio"
-              name={roleId}
-              value="student"
-              checked={role === "student"}
-              onChange={() => setRole("student")}
-            />
-            <label htmlFor={`${roleId}-student`}>Student</label>
-          </div>
-          <div>
-            <input
-              ref={teacherRef}
-              id={`${roleId}-teacher`}
-              type="radio"
-              name={roleId}
-              value="teacher"
-              checked={role === "teacher"}
-              onChange={() => setRole("teacher")}
-            />
-            <label htmlFor={`${roleId}-teacher`}>Teacher</label>
+        <fieldset id={roleId} className="fieldset" {...fieldErrorProps(roleId, roleError)}>
+          <legend className="fieldset__legend">Role</legend>
+          <div className="auth-form__roles">
+            <label className="choice" htmlFor={`${roleId}-student`}>
+              <input
+                ref={studentRef}
+                id={`${roleId}-student`}
+                type="radio"
+                name={roleId}
+                value="student"
+                checked={role === "student"}
+                onChange={() => setRole("student")}
+              />
+              <span className="choice__text">Student</span>
+            </label>
+            <label className="choice" htmlFor={`${roleId}-teacher`}>
+              <input
+                ref={teacherRef}
+                id={`${roleId}-teacher`}
+                type="radio"
+                name={roleId}
+                value="teacher"
+                checked={role === "teacher"}
+                onChange={() => setRole("teacher")}
+              />
+              <span className="choice__text">Teacher</span>
+            </label>
           </div>
           <FieldError controlId={roleId} message={roleError} />
         </fieldset>
 
-        <button type="submit" disabled={submitDisabled}>
+        <Button type="submit" block disabled={submitDisabled}>
           Create account
-        </button>
+        </Button>
       </form>
 
       {pending ? <PendingIndicator label="Creating your account" /> : null}
-
-      <p>
-        {"Already have an account? "}
-        <Link to={SIGN_IN_PATH}>Sign in</Link>
-      </p>
-    </section>
+    </AuthLayout>
   );
 }

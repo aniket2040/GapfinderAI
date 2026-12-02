@@ -72,9 +72,11 @@ export interface RecordedCall {
   path: string;
   search: string;
   body: unknown;
+  /** Present for multipart requests such as material uploads. */
+  formData: FormData | null;
 }
 
-export type Responder = (call: RecordedCall) => Response;
+export type Responder = (call: RecordedCall) => Response | Promise<Response>;
 
 /** In-memory backend. A route answers every call to its method and path. */
 export class FakeApi {
@@ -123,7 +125,13 @@ export class FakeApi {
         body = raw;
       }
     }
-    const call: RecordedCall = { method, path: url.pathname, search: url.search, body };
+    const call: RecordedCall = {
+      method,
+      path: url.pathname,
+      search: url.search,
+      body,
+      formData: raw instanceof FormData ? raw : null,
+    };
     this.calls.push(call);
     const route = this.routes.get(`${method} ${url.pathname}`);
     if (route === undefined) {
@@ -144,6 +152,9 @@ export class FakeApi {
 
     // Materials: the upload history asks for the status of the user's documents.
     this.on("GET", "/api/materials", { documents: [] });
+
+    // Quiz builder: the topic list is requested when the screen opens.
+    this.on("GET", "/api/topics", { topics: [] });
 
     // Dashboard
     this.on("GET", "/api/dashboard/overview", {

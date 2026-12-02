@@ -25,7 +25,11 @@ import type {
   PlanUpdateRequest,
 } from "@gapfinder/api-client";
 
+import { Button, buttonClassName } from "../../components/Button/Button";
+import { MetricCard, SectionCard } from "../../components/Card/Card";
 import { ErrorBanner } from "../../components/ErrorBanner";
+import { Notice } from "../../components/Notice/Notice";
+import { PageHeader } from "../../components/PageHeader/PageHeader";
 import { PendingIndicator } from "../../components/PendingIndicator";
 import { formatLocalDate } from "../../logic/format/dates";
 import { topicLabel } from "../../logic/format/sort";
@@ -86,6 +90,10 @@ function stringList(value: unknown): string[] {
 
 function numberOrNull(value: unknown): number | null {
   return typeof value === "number" && Number.isFinite(value) ? value : null;
+}
+
+function planStatusLabel(status: Plan["status"]): string {
+  return status;
 }
 
 /** Plan with the response of a completion applied (Req 12.8, 12.9). */
@@ -285,19 +293,20 @@ function PlanDetail({ planId }: { planId: string }) {
 
   if (plan === null) {
     return (
-      <section aria-labelledby={headingId} data-testid="plan-detail-loading">
-        <h1 id={headingId} tabIndex={-1}>
-          Revision plan
-        </h1>
+      <section className="page-shell page-shell--form stack stack--lg plan-detail-screen" aria-labelledby={headingId} data-testid="plan-detail-loading">
+        <PageHeader
+          eyebrow="Revision planning"
+          title="Revision plan"
+          titleProps={{ id: headingId, tabIndex: -1 }}
+          description="Loading your schedule and progress."
+          actions={<Link to="/plans" className={buttonClassName({ variant: "secondary" })}>Back to revision plans</Link>}
+        />
         {loadRequest.pending ? <PendingIndicator label="Loading plan" /> : null}
         <ErrorBanner
           error={loadRequest.error}
           onRetry={() => void loadRequest.retry().then(applyLoad)}
           retryDisabled={loadRequest.pending}
         />
-        <p>
-          <Link to="/plans">Back to revision plans</Link>
-        </p>
       </section>
     );
   }
@@ -340,27 +349,28 @@ function PlanDetail({ planId }: { planId: string }) {
   const changeRevision = numberOrNull(change?.revision);
 
   return (
-    <section aria-labelledby={headingId} data-testid="plan-detail-screen">
-      <h1 id={headingId} tabIndex={-1}>
-        Revision plan
-      </h1>
+    <section className="page-shell stack stack--lg plan-detail-screen" aria-labelledby={headingId} data-testid="plan-detail-screen">
+      <PageHeader
+        eyebrow="Revision planning"
+        title="Revision plan"
+        titleProps={{ id: headingId, tabIndex: -1 }}
+        description="Follow the schedule, record completed work and update your remaining study time."
+        actions={
+          <>
+            <span className={`badge plan-status-badge plan-status-badge--${plan.status}`} data-testid="plan-status">
+              {planStatusLabel(plan.status)}
+            </span>
+            <Link to="/plans" className={buttonClassName({ variant: "secondary" })}>All plans</Link>
+          </>
+        }
+      />
 
-      <dl data-testid="plan-summary">
-        <dt>Status</dt>
-        <dd data-testid="plan-status">{plan.status}</dd>
-        <dt>Revision</dt>
-        <dd data-testid="plan-revision">{plan.revision}</dd>
-        <dt>Total minutes</dt>
-        <dd data-testid="plan-total-minutes">{plan.total_minutes}</dd>
-        <dt>Estimated completion</dt>
-        <dd data-testid="plan-completion-date">
-          {plan.estimated_completion_date ? formatLocalDate(plan.estimated_completion_date) : "none"}
-        </dd>
-        <dt>Progress</dt>
-        <dd data-testid="plan-progress">
-          {`${plan.progress.completed} of ${plan.progress.total} activities completed`}
-        </dd>
-      </dl>
+      <div className="plan-summary-grid" data-testid="plan-summary">
+        <MetricCard label="Progress" value={`${plan.progress.completed} of ${plan.progress.total} activities completed`} data-testid="plan-progress" />
+        <MetricCard label="Total study time" value={`${plan.total_minutes} min`} data-testid="plan-total-minutes" />
+        <MetricCard label="Estimated completion" value={plan.estimated_completion_date ? formatLocalDate(plan.estimated_completion_date) : "none"} data-testid="plan-completion-date" />
+        <MetricCard label="Revision" value={plan.revision} data-testid="plan-revision" />
+      </div>
 
       {loadRequest.pending ? <PendingIndicator label="Reloading plan" /> : null}
       <ErrorBanner
@@ -370,54 +380,33 @@ function PlanDetail({ planId }: { planId: string }) {
       />
 
       {warnings.length > 0 ? (
-        <section aria-label="Warnings" data-testid="plan-warnings">
-          <h2>Warnings</h2>
-          <ul>
+        <SectionCard title="Warnings" headingId={`${headingId}-warnings`} className="plan-notices" data-testid="plan-warnings">
+          <ul className="plan-notices__list">
             {warnings.map((warning, index) => (
-              <li key={index} data-testid="plan-warning">
-                {warning}
-              </li>
+              <li key={index} data-testid="plan-warning">{warning}</li>
             ))}
           </ul>
-        </section>
+        </SectionCard>
       ) : null}
 
       {change !== null ? (
-        <section aria-label="Changes in this revision" data-testid="plan-change-record">
-          <h2>Changes in this revision</h2>
-          <dl>
-            {changeRevision !== null ? (
-              <>
-                <dt>Revision</dt>
-                <dd data-testid="plan-change-revision">{changeRevision}</dd>
-              </>
-            ) : null}
-            <dt>Topics added</dt>
-            <dd data-testid="plan-change-added">
-              {addedTopics.length === 0 ? "none" : addedTopics.map(nameForTopicId).join(", ")}
-            </dd>
-            <dt>Topics removed</dt>
-            <dd data-testid="plan-change-removed">
-              {removedTopics.length === 0 ? "none" : removedTopics.map(nameForTopicId).join(", ")}
-            </dd>
-            {completedMinutes !== null ? (
-              <>
-                <dt>Completed minutes</dt>
-                <dd data-testid="plan-change-completed-minutes">{completedMinutes}</dd>
-              </>
-            ) : null}
-            {remainingMinutes !== null ? (
-              <>
-                <dt>Remaining minutes</dt>
-                <dd data-testid="plan-change-remaining-minutes">{remainingMinutes}</dd>
-              </>
-            ) : null}
+        <SectionCard title="Changes in this revision" headingId={`${headingId}-changes`} data-testid="plan-change-record">
+          <dl className="plan-change-record">
+            {changeRevision !== null ? <div><dt>Revision</dt><dd data-testid="plan-change-revision">{changeRevision}</dd></div> : null}
+            <div><dt>Topics added</dt><dd data-testid="plan-change-added">{addedTopics.length === 0 ? "none" : addedTopics.map(nameForTopicId).join(", ")}</dd></div>
+            <div><dt>Topics removed</dt><dd data-testid="plan-change-removed">{removedTopics.length === 0 ? "none" : removedTopics.map(nameForTopicId).join(", ")}</dd></div>
+            {completedMinutes !== null ? <div><dt>Completed minutes</dt><dd data-testid="plan-change-completed-minutes">{completedMinutes}</dd></div> : null}
+            {remainingMinutes !== null ? <div><dt>Remaining minutes</dt><dd data-testid="plan-change-remaining-minutes">{remainingMinutes}</dd></div> : null}
           </dl>
-        </section>
+        </SectionCard>
       ) : null}
 
-      <section aria-label="Activities">
-        <h2>Activities</h2>
+      <SectionCard
+        title="Schedule"
+        headingId={`${headingId}-activities`}
+        description={active ? "Mark an activity complete when you finish it." : "This schedule is read-only."}
+        data-testid="plan-schedule"
+      >
         <PlanActivities
           activities={plan.activities}
           canComplete={active}
@@ -436,12 +425,16 @@ function PlanDetail({ planId }: { planId: string }) {
           onRetry={() => void completeRequest.retry().then(applyCompletionResult)}
           retryDisabled={busy}
         />
-      </section>
+      </SectionCard>
 
       {active ? (
-        <section aria-labelledby={`${replanId}-heading`} data-testid="plan-replan">
-          <h2 id={`${replanId}-heading`}>Re-plan</h2>
-          <form onSubmit={submitReplan} noValidate aria-label="Re-plan settings">
+        <SectionCard
+          title="Update this plan"
+          headingId={`${replanId}-heading`}
+          description="Adjust your available time or dates when your study schedule changes."
+          data-testid="plan-replan"
+        >
+          <form className="plan-form" onSubmit={submitReplan} noValidate aria-label="Re-plan settings">
             <PlanFormFields
               idPrefix={`${replanId}-replan`}
               values={replanValues}
@@ -450,19 +443,25 @@ function PlanDetail({ planId }: { planId: string }) {
               onChange={setReplanValues}
               disabled={busy}
             />
-            <div>
-              <input
-                id={`${replanId}-reanalyze`}
-                type="checkbox"
-                checked={reanalyze}
-                disabled={busy}
-                onChange={(e) => setReanalyze(e.target.checked)}
-              />
-              <label htmlFor={`${replanId}-reanalyze`}>Re-analyze gaps first</label>
+            <div className="plan-replan__reanalyze-group">
+              <label className="choice plan-replan__reanalyze" htmlFor={`${replanId}-reanalyze`}>
+                <input
+                  id={`${replanId}-reanalyze`}
+                  type="checkbox"
+                  checked={reanalyze}
+                  disabled={busy}
+                  aria-describedby={`${replanId}-reanalyze-description`}
+                  onChange={(e) => setReanalyze(e.target.checked)}
+                />
+                <span className="choice__text">Re-analyze gaps first</span>
+              </label>
+              <p id={`${replanId}-reanalyze-description`} className="field__description">
+                Use the latest gap report before rebuilding this schedule.
+              </p>
             </div>
-            <button type="submit" disabled={busy || replanRequest.submitDisabled}>
-              Re-plan
-            </button>
+            <div className="action-cluster plan-form__actions">
+              <Button type="submit" disabled={busy || replanRequest.submitDisabled}>Re-plan</Button>
+            </div>
           </form>
           {replanRequest.pending ? (
             <PendingIndicator
@@ -471,24 +470,16 @@ function PlanDetail({ planId }: { planId: string }) {
               slowCallMessage={replanRequest.slowCallMessage ?? undefined}
             />
           ) : null}
-          {invalidMessage !== null ? (
-            <p role="alert" data-testid="plan-replan-invalid">
-              {invalidMessage}
-            </p>
-          ) : null}
+          {invalidMessage !== null ? <Notice variant="error" role="alert" data-testid="plan-replan-invalid">{invalidMessage}</Notice> : null}
           <ErrorBanner
             error={replanRequest.error}
             onRetry={() => void replanRequest.retry().then(applyReplan)}
             retryDisabled={busy}
           />
-        </section>
+        </SectionCard>
       ) : (
-        <p data-testid="plan-read-only">{`This plan is ${plan.status} and can no longer be changed.`}</p>
+        <Notice variant="neutral" data-testid="plan-read-only">{`This plan is ${plan.status} and can no longer be changed.`}</Notice>
       )}
-
-      <p>
-        <Link to="/plans">Back to revision plans</Link>
-      </p>
     </section>
   );
 }

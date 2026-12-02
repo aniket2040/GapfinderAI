@@ -49,6 +49,8 @@ import type {
   TaskStatus,
   TokenResponse,
   TopicGapResponse,
+  TopicListResponse,
+
   UploadMaterialRequest,
   User,
 } from "./types";
@@ -548,6 +550,10 @@ export class GapFinderClient {
 
   getGapTrends(params?: GapFilters, options?: RequestOptions): Promise<GapTrendsResponse> {
     return this.get<GapTrendsResponse>("/api/gaps/trends", filterQuery(params), options);
+  }
+
+  listTopics(options?: RequestOptions): Promise<TopicListResponse> {
+    return this.get<TopicListResponse>("/api/topics", undefined, options);
   }
 
   getTopicGaps(topicId: string, options?: RequestOptions): Promise<TopicGapResponse> {

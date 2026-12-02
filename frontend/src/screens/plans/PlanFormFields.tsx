@@ -36,10 +36,10 @@ export function PlanFormFields({ idPrefix, values, errors, minutesLabel, onChang
   const set = (patch: Partial<PlanFieldValues>) => onChange({ ...values, ...patch });
 
   return (
-    <>
-      <div>
-        <label htmlFor={minutesId}>{minutesLabel}</label>
-        <input
+    <div className="plan-form-fields">
+      <div className="field">
+        <label className="field__label" htmlFor={minutesId}>{minutesLabel}</label>
+        <input className="input"
           id={minutesId}
           type="text"
           inputMode="numeric"
@@ -51,9 +51,10 @@ export function PlanFormFields({ idPrefix, values, errors, minutesLabel, onChang
         />
         <FieldError controlId={minutesId} message={errors.minutes} />
       </div>
-      <div>
-        <label htmlFor={examId}>Exam date (optional)</label>
-        <input
+      <div className="field">
+        <label className="field__label" htmlFor={examId}>Exam date (optional)</label>
+        <span className="field__description">Leave blank when there is no fixed exam date.</span>
+        <input className="input"
           id={examId}
           type="date"
           value={values.examDate}
@@ -63,9 +64,10 @@ export function PlanFormFields({ idPrefix, values, errors, minutesLabel, onChang
         />
         <FieldError controlId={examId} message={errors.examDate} />
       </div>
-      <div>
-        <label htmlFor={startId}>Start date (optional, today when empty)</label>
-        <input
+      <div className="field">
+        <label className="field__label" htmlFor={startId}>Start date (optional, today when empty)</label>
+        <span className="field__description">The plan starts today when this is blank.</span>
+        <input className="input"
           id={startId}
           type="date"
           value={values.startDate}
@@ -75,9 +77,10 @@ export function PlanFormFields({ idPrefix, values, errors, minutesLabel, onChang
         />
         <FieldError controlId={startId} message={errors.startDate} />
       </div>
-      <div>
-        <label htmlFor={dailyId}>Daily minutes (optional, 1 to 1440)</label>
-        <input
+      <div className="field">
+        <label className="field__label" htmlFor={dailyId}>Daily minutes (optional, 1 to 1440)</label>
+        <span className="field__description">Use this to spread your available time across each day.</span>
+        <input className="input"
           id={dailyId}
           type="text"
           inputMode="numeric"
@@ -89,7 +92,7 @@ export function PlanFormFields({ idPrefix, values, errors, minutesLabel, onChang
         />
         <FieldError controlId={dailyId} message={errors.dailyMinutes} />
       </div>
-    </>
+    </div>
   );
 }
 

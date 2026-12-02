@@ -13,9 +13,10 @@
  * Requirements: 3.1, 3.4, 3.5, 3.6, 3.9, 17.10
  */
 import type { ReactElement } from "react";
-import { Link, Navigate, createBrowserRouter, createMemoryRouter, type RouteObject } from "react-router-dom";
+import { Navigate, createBrowserRouter, createMemoryRouter, type RouteObject } from "react-router-dom";
 
 import { useSession } from "../session/SessionProvider";
+import { RouteState } from "../screens/shared/RouteState";
 import { AppLayout } from "./AppLayout";
 import { RouteGuard } from "./RouteGuard";
 import { SCREENS, STUDENT_HOME_PATH, homePathFor, type ScreenDefinition, type ScreenKey } from "./paths";
@@ -44,13 +45,13 @@ export const UNKNOWN_ADDRESS_TITLE = "Page not found";
 
 function UnknownAddressScreen() {
   return (
-    <section data-testid="unknown-address-screen">
-      <h1 tabIndex={-1}>{UNKNOWN_ADDRESS_TITLE}</h1>
-      <p>There is no screen at this address.</p>
-      <p>
-        <Link to="/">Go to your home screen</Link>
-      </p>
-    </section>
+    <RouteState
+      title={UNKNOWN_ADDRESS_TITLE}
+      action={{ to: "/", label: "Go to your home screen" }}
+      data-testid="unknown-address-screen"
+    >
+      There is no screen at this address.
+    </RouteState>
   );
 }
 
