@@ -1,19 +1,63 @@
-# Keep the build context small and keep secrets out of the image.
+# Backend image build context (Dockerfile at the repo root).
+# The image only COPYs: requirements.txt, backend/, alembic/, alembic.ini.
+# Everything else is kept out of the context so secrets and scratch output
+# can never end up in an image layer.
 
-# Secrets and local configuration (never copy into an image)
+# --- Secrets and local configuration (never copy into an image) ---
+# .env.example / .env.production.example hold placeholders only and may stay.
+# Real env files such as .env and .env.production are always excluded.
 .env
 .env.*
+**/.env
+**/.env.*
 !.env.example
 !.env.production.example
+!**/.env.example
+!**/.env.production.example
+# Private keys, certificates and keystores
+**/*.pem
+**/*.key
+**/*.p8
+**/*.p12
+**/*.pfx
+**/*.crt
+**/*.cer
+**/*.jks
+**/*.keystore
+**/*.kdbx
+**/id_rsa*
+**/id_dsa*
+**/id_ecdsa*
+**/id_ed25519*
+# Credential and token files
+**/*credentials*
+**/*secret*
+**/.netrc
+**/.npmrc
+**/.pypirc
+**/.aws
+**/.ssh
+**/.gnupg
+**/service-account*.json
+**/*.tfstate
+**/*.tfvars
 
-# VCS and editor
-.git
+# --- Local release, registry and CI state ---
+deploy
+.release
+.docker
+.github
 .gitignore
+.gitattributes
+.gitleaks.toml
+
+# --- VCS, editor and assistant tooling ---
+.git
 .kiro
 .vscode
 .idea
 
-# Python artifacts and virtualenvs
+# --- Python artifacts and virtualenvs ---
 venv
 env
 **/__pycache__
@@ -22,27 +66,52 @@ env
 .mypy_cache
 .hypothesis
 .coverage
+.coverage.*
 htmlcov
+coverage
+coverage.xml
+*.cover
 *.egg-info
 
-# Database backups (user data) and deployment scripts run on the host
+# --- Test reports, coverage and tool caches ---
+**/.vite
+**/.vitest
+**/coverage
+**/reports
+**/test-results
+**/playwright-report
+**/junit*.xml
+
+# --- Logs and temporary verification output ---
+logs
+*.log
+*.err
+*.out
+*.tmp
+*.bak
+*.pid
+*.txt
+!requirements.txt
+vt_*
+tsc_*
+ping.txt
+
+# --- Database backups and host-side scripts ---
 backups
 scripts
+storage
 
-# Tests, docs and other non-runtime files
+# --- Tests, docs and other non-runtime files ---
 tests
 docs
 frontend
 frontend-sdk
-storage
 *.md
-*.log
-*.txt
-!requirements.txt
 validate_setup.py
 _audit_openapi.py
+dist
 
-# Docker files themselves
+# --- Docker files themselves ---
 Dockerfile
 docker-compose*.yml
 .dockerignore

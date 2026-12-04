@@ -1,0 +1,5 @@
+# actionlint configuration (picked up automatically from .github/).
+# Custom label carried by the EC2 self-hosted runner (see docs/CICD.md).
+self-hosted-runner:
+  labels:
+    - gapfinder-deploy

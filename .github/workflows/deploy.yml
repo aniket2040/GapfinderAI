@@ -1,34 +1,23 @@
-# Build, publish and deploy the backend image.
+# Deploy GapFinder to the EC2 host.
 #
-#   main branch (after CI passed)  ->  staging     (automatic)
-#   tag v*  (e.g. v1.2.0)          ->  production  (needs approval, see below)
-#   manual run (workflow_dispatch) ->  staging or production, any ref
+#   CI passed on a push to main     ->  production (automatic, same commit)
+#   manual run (workflow_dispatch)  ->  production, from a Git ref or from an
+#                                       already published sha-<12> Release_Tag
 #
-# The image goes to GitHub Container Registry (ghcr.io/<owner>/<repo>) and is
-# deployed over SSH with docker-compose.prod.yml. The server keeps its own
-# .env.production (never sent from CI), so no application secret passes through
-# this workflow.
+# Jobs (see .kiro/specs/ec2-cicd-deployment/design.md, "Workflow architecture"):
+#   plan              decide whether and what to deploy; resolve the exact
+#                     commit, the Release_Tag and the immutable image names.
+#   build-and-push    build and push the images of a Git ref (source_kind git).
+#   verify-release    check the images of a manual Release_Tag (source_kind
+#                     release) exist in the registry; nothing is built.
+#   deploy            "Deploy to production": EC2 self-hosted runner rollout.
+#   runner-watchdog   15 minute limit for the EC2 runner to accept the deploy job.
 #
-# One-time setup in GitHub (Settings -> Environments), for "staging" and
-# "production" separately:
-#   Secrets
-#     DEPLOY_HOST         server host name or IP
-#     DEPLOY_USER         SSH user (member of the docker group)
-#     DEPLOY_SSH_KEY      private key for that user (deploy-only key)
-#     DEPLOY_KNOWN_HOSTS  output of `ssh-keyscan -t ed25519 <host>`, checked
-#                         once by a human so the host key is pinned
-#   Variables
-#     DEPLOY_PATH         directory on the server holding .env.production
-#                         (default: /opt/gapfinder)
-#     HEALTH_URL          optional public URL checked after the deploy,
-#                         e.g. https://api.example.com/health/ready
-#   Protection rules
-#     production: enable "Required reviewers" so a person approves each release.
-# On the server: Docker with the compose plugin, and .env.production created
-# from .env.production.example in DEPLOY_PATH.
-#
-# Without DEPLOY_HOST the workflow still builds and publishes the image and
-# skips the deployment steps.
+# Repository variables used here:
+#   IMAGE_NAMESPACE   registry and namespace, e.g. docker.io/acme or ghcr.io/acme
+#   PUBLIC_ORIGIN     public browser origin (frontend build arg, health checks)
+# Registry credentials (secrets REGISTRY_USERNAME / REGISTRY_TOKEN) are used by
+# build-and-push and verify-release; the plan job needs no secret.
 
 name: Deploy
 
@@ -37,17 +26,13 @@ on:
     workflows: [CI]
     types: [completed]
     branches: [main]
-  push:
-    tags: ["v*"]
   workflow_dispatch:
     inputs:
-      environment:
-        description: Target environment
-        type: choice
-        options: [staging, production]
-        default: staging
       ref:
-        description: Branch, tag or commit to deploy (default is the selected ref)
+        description: >-
+          Git ref (branch, tag or commit SHA) to build and deploy, or an
+          existing Release_Tag (sha-<12 lowercase hex>) to redeploy without
+          rebuilding. Empty means the ref this run was started from.
         type: string
         required: false
 
@@ -58,195 +43,745 @@ jobs:
   plan:
     name: Plan
     runs-on: ubuntu-latest
-    # For workflow_run only deploy when CI succeeded on a push to main.
-    if: >-
-      github.event_name != 'workflow_run' ||
-      (github.event.workflow_run.conclusion == 'success' &&
-       github.event.workflow_run.event == 'push')
-    outputs:
-      environment: ${{ steps.plan.outputs.environment }}
-      ref: ${{ steps.plan.outputs.ref }}
-    steps:
-      - id: plan
-        env:
-          EVENT: ${{ github.event_name }}
-          INPUT_ENV: ${{ inputs.environment }}
-          INPUT_REF: ${{ inputs.ref }}
-          RUN_SHA: ${{ github.event.workflow_run.head_sha }}
-        run: |
-          case "$EVENT" in
-            workflow_run)     env_name=staging;    ref="$RUN_SHA" ;;
-            push)             env_name=production; ref="$GITHUB_SHA" ;;
-            workflow_dispatch) env_name="$INPUT_ENV"; ref="${INPUT_REF:-$GITHUB_SHA}" ;;
-          esac
-          echo "environment=$env_name" >> "$GITHUB_OUTPUT"
-          echo "ref=$ref" >> "$GITHUB_OUTPUT"
-          echo "Deploying $ref to $env_name"
-
-  build-and-push:
-    name: Build and push image
-    needs: plan
-    runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 10
     permissions:
       contents: read
-      packages: write
     outputs:
-      image: ${{ steps.meta.outputs.image }}
+      should_deploy: ${{ steps.classify.outputs.should_deploy }}
+      source_kind: ${{ steps.resolve.outputs.source_kind }}
+      source_ref: ${{ steps.resolve.outputs.source_ref }}
+      release_tag: ${{ steps.resolve.outputs.release_tag }}
+      backend_image: ${{ steps.resolve.outputs.backend_image }}
+      frontend_image: ${{ steps.resolve.outputs.frontend_image }}
+      publish_latest: ${{ steps.resolve.outputs.publish_latest }}
     steps:
-      - uses: actions/checkout@v4
-        with:
-          ref: ${{ needs.plan.outputs.ref }}
-
-      - name: Compute image name and tags
-        id: meta
+      # Step 1: decide from the trigger alone (no checkout). All event data and
+      # inputs reach the script through env, never through ${{ }} in the script
+      # body, and error messages never echo the supplied value.
+      #
+      # Accepted triggers (requirements 3.5, 4.1, 4.2):
+      #   workflow_run     only when CI succeeded for a push to main of this
+      #                    repository (not a fork); the commit is head_sha.
+      #   workflow_dispatch  empty ref, a Git ref, or a strict Release_Tag.
+      # `latest` is mutable and is rejected (requirements 4.3, 4.6).
+      - name: Classify trigger and validate inputs
+        id: classify
+        env:
+          EVENT: ${{ github.event_name }}
+          RUN_CONCLUSION: ${{ github.event.workflow_run.conclusion }}
+          RUN_EVENT: ${{ github.event.workflow_run.event }}
+          RUN_BRANCH: ${{ github.event.workflow_run.head_branch }}
+          RUN_SHA: ${{ github.event.workflow_run.head_sha }}
+          RUN_REPO: ${{ github.event.workflow_run.head_repository.full_name }}
+          INPUT_REF: ${{ inputs.ref }}
+          IMAGE_NAMESPACE: ${{ vars.IMAGE_NAMESPACE }}
         run: |
-          repo="ghcr.io/${GITHUB_REPOSITORY,,}"
-          sha="$(git rev-parse --short=12 HEAD)"
-          tags="$repo:sha-$sha"
-          if [ "$GITHUB_REF_TYPE" = "tag" ] && [ "${{ github.event_name }}" = "push" ]; then
-            tags="$tags"$'\n'"$repo:$GITHUB_REF_NAME"
+          set -euo pipefail
+          set +x
+
+          out() { printf '%s=%s\n' "$1" "$2" >> "$GITHUB_OUTPUT"; }
+          fail() { echo "::error title=Deployment not planned::$1"; exit 1; }
+
+          sha40_re='^[0-9a-f]{40}$'
+          tag_re='^sha-[0-9a-f]{12}$'
+          ref_re='^[A-Za-z0-9][A-Za-z0-9._/-]{0,199}$'
+          host_re='[a-z0-9]([a-z0-9.-]*[a-z0-9])?(:[0-9]{1,5})?'
+          path_re='[a-z0-9]+([._-][a-z0-9]+)*'
+          ns_re="^${host_re}(/${path_re})+\$"
+
+          source_kind=git
+          checkout_ref=""
+          manual_tag=""
+
+          case "$EVENT" in
+            workflow_run)
+              if [ "$RUN_CONCLUSION" != "success" ] ||
+                 [ "$RUN_EVENT" != "push" ] ||
+                 [ "$RUN_BRANCH" != "main" ] ||
+                 [ "$RUN_REPO" != "$GITHUB_REPOSITORY" ]; then
+                echo "::notice title=Deployment skipped::CI did not succeed for a push to main of this repository."
+                out should_deploy false
+                exit 0
+              fi
+              [[ "$RUN_SHA" =~ $sha40_re ]] || fail "The CI run did not report a valid commit SHA."
+              checkout_ref="$RUN_SHA"
+              ;;
+            workflow_dispatch)
+              ref="${INPUT_REF:-}"
+              # Trim surrounding whitespace.
+              ref="${ref#"${ref%%[![:space:]]*}"}"
+              ref="${ref%"${ref##*[![:space:]]}"}"
+              if [ -z "$ref" ]; then
+                checkout_ref="$GITHUB_SHA"
+              elif [ "$ref" = "latest" ]; then
+                fail "The mutable tag 'latest' cannot be deployed. Use a Git ref or a sha-<12 hex> Release_Tag."
+              elif [[ "$ref" =~ $tag_re ]]; then
+                source_kind=release
+                manual_tag="$ref"
+                checkout_ref="$GITHUB_SHA"
+              elif [[ "$ref" == sha-* ]]; then
+                fail "Malformed Release_Tag. Expected sha- followed by 12 lowercase hex characters."
+              elif [[ "$ref" =~ $ref_re ]] && [[ "$ref" != *..* ]] && [[ "$ref" != *//* ]] &&
+                   [[ "$ref" != */ ]] && [[ "$ref" != *.lock ]]; then
+                checkout_ref="$ref"
+              else
+                fail "The ref is not a valid branch, tag, commit SHA or sha-<12 hex> Release_Tag."
+              fi
+              ;;
+            *)
+              fail "Unsupported trigger. Only CI success on main and manual dispatch can deploy."
+              ;;
+          esac
+
+          [ -n "$IMAGE_NAMESPACE" ] || fail "Repository variable IMAGE_NAMESPACE is not set (for example docker.io/acme)."
+          if ! [[ "$IMAGE_NAMESPACE" =~ $ns_re ]]; then
+            fail "IMAGE_NAMESPACE must be <registry-host>/<path> in lowercase, for example ghcr.io/acme."
           fi
-          echo "image=$repo:sha-$sha" >> "$GITHUB_OUTPUT"
-          {
-            echo "tags<<EOF"
-            echo "$tags"
-            echo "EOF"
-          } >> "$GITHUB_OUTPUT"
+          registry_host="${IMAGE_NAMESPACE%%/*}"
+          if [[ "$registry_host" != *.* && "$registry_host" != *:* && "$registry_host" != "localhost" ]]; then
+            fail "IMAGE_NAMESPACE must start with an explicit registry host, for example docker.io/acme."
+          fi
 
-      - uses: docker/setup-buildx-action@v3
+          out should_deploy true
+          out source_kind "$source_kind"
+          out checkout_ref "$checkout_ref"
+          out manual_tag "$manual_tag"
+          out registry_host "$registry_host"
 
-      - uses: docker/login-action@v3
+      # Step 2: full-history checkout without credentials. A manual Git ref
+      # cannot be mapped to a commit without a checkout, so the planner does
+      # it here and every later job receives one exact commit and one set of
+      # immutable image names. For a manual Release_Tag the checkout is the
+      # dispatching ref and is only used to find the commit that the tag names.
+      # The full history also provides origin/main for the `latest` decision.
+      - name: Check out source
+        if: steps.classify.outputs.should_deploy == 'true'
+        uses: actions/checkout@v4
         with:
-          registry: ghcr.io
-          username: ${{ github.actor }}
-          password: ${{ secrets.GITHUB_TOKEN }}
+          ref: ${{ steps.classify.outputs.checkout_ref }}
+          fetch-depth: 0
+          persist-credentials: false
 
-      - uses: docker/build-push-action@v6
+      - name: Resolve commit, release tag and images
+        id: resolve
+        if: steps.classify.outputs.should_deploy == 'true'
+        env:
+          SOURCE_KIND: ${{ steps.classify.outputs.source_kind }}
+          MANUAL_TAG: ${{ steps.classify.outputs.manual_tag }}
+          # Validated in the classify step.
+          IMAGE_NAMESPACE: ${{ vars.IMAGE_NAMESPACE }}
+        run: |
+          set -euo pipefail
+          set +x
+
+          out() { printf '%s=%s\n' "$1" "$2" >> "$GITHUB_OUTPUT"; }
+
+          head_sha="$(git rev-parse --verify 'HEAD^{commit}')"
+          publish_latest=false
+
+          if [ "$SOURCE_KIND" = "release" ]; then
+            # Redeploy of a published release: no build, never moves `latest`.
+            release_tag="$MANUAL_TAG"
+            # source_ref selects the scripts and compose file that are copied to
+            # the host. Use the commit the tag names when it is still in the
+            # repository, otherwise the dispatching ref.
+            if source_sha="$(git rev-parse --verify --quiet "${release_tag#sha-}^{commit}")"; then
+              :
+            else
+              echo "::warning title=Release commit not found::The commit named by the release tag is not in the repository; deployment scripts come from the dispatching ref."
+              source_sha="$head_sha"
+            fi
+          else
+            source_sha="$head_sha"
+            release_tag="sha-${source_sha:0:12}"
+            # `latest` follows the main branch only: update it when the commit
+            # being built is the current tip of main.
+            main_tip="$(git rev-parse --verify --quiet 'refs/remotes/origin/main^{commit}' || true)"
+            if [ -n "$main_tip" ] && [ "$main_tip" = "$source_sha" ]; then
+              publish_latest=true
+            fi
+          fi
+
+          backend_image="${IMAGE_NAMESPACE}/gapfinder-api:${release_tag}"
+          frontend_image="${IMAGE_NAMESPACE}/gapfinder-frontend:${release_tag}"
+
+          out source_kind "$SOURCE_KIND"
+          out source_ref "$source_sha"
+          out release_tag "$release_tag"
+          out backend_image "$backend_image"
+          out frontend_image "$frontend_image"
+          out publish_latest "$publish_latest"
+
+          {
+            echo "### Deployment plan"
+            echo
+            echo "| Item | Value |"
+            echo "| --- | --- |"
+            echo "| Source | \`${SOURCE_KIND}\` |"
+            echo "| Commit | \`${source_sha}\` |"
+            echo "| Release tag | \`${release_tag}\` |"
+            echo "| Backend image | \`${backend_image}\` |"
+            echo "| Frontend image | \`${frontend_image}\` |"
+            echo "| Update \`latest\` | ${publish_latest} |"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  # Builds and publishes both release images from the exact commit chosen by
+  # `plan`. Runs only when a Git ref is deployed; a manual Release_Tag is
+  # handled by verify-release instead. A failure here fails the run, and the
+  # deploy job (task 12.1) needs this job, so the host is never touched
+  # (requirement 2.7). The job needs only read access to the repository; the
+  # registry is reached with REGISTRY_USERNAME / REGISTRY_TOKEN.
+  build-and-push:
+    name: Build and push images
+    needs: plan
+    if: >-
+      needs.plan.outputs.should_deploy == 'true' &&
+      needs.plan.outputs.source_kind == 'git'
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    permissions:
+      contents: read
+    outputs:
+      backend_image: ${{ needs.plan.outputs.backend_image }}
+      frontend_image: ${{ needs.plan.outputs.frontend_image }}
+      release_tag: ${{ needs.plan.outputs.release_tag }}
+      backend_digest: ${{ steps.backend.outputs.digest }}
+      frontend_digest: ${{ steps.frontend.outputs.digest }}
+    steps:
+      # The planner resolved one commit; build exactly that commit.
+      - name: Check out the exact commit
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.plan.outputs.source_ref }}
+          persist-credentials: false
+
+      # Validation and derived values. Everything untrusted reaches the script
+      # through env; error messages never echo secret or variable values.
+      - name: Validate inputs and derive registry settings
+        id: prepare
+        env:
+          SOURCE_REF: ${{ needs.plan.outputs.source_ref }}
+          RELEASE_TAG: ${{ needs.plan.outputs.release_tag }}
+          BACKEND_IMAGE: ${{ needs.plan.outputs.backend_image }}
+          FRONTEND_IMAGE: ${{ needs.plan.outputs.frontend_image }}
+          PUBLISH_LATEST: ${{ needs.plan.outputs.publish_latest }}
+          IMAGE_NAMESPACE: ${{ vars.IMAGE_NAMESPACE }}
+          PUBLIC_ORIGIN: ${{ vars.PUBLIC_ORIGIN }}
+          REGISTRY_USERNAME: ${{ secrets.REGISTRY_USERNAME }}
+          REGISTRY_TOKEN: ${{ secrets.REGISTRY_TOKEN }}
+        run: |
+          set -euo pipefail
+          set +x
+
+          out() { printf '%s=%s\n' "$1" "$2" >> "$GITHUB_OUTPUT"; }
+          fail() { echo "::error title=Image build not started::$1"; exit 1; }
+
+          [ -n "$REGISTRY_USERNAME" ] || fail "Secret REGISTRY_USERNAME is not set."
+          [ -n "$REGISTRY_TOKEN" ] || fail "Secret REGISTRY_TOKEN is not set."
+          [ -n "$IMAGE_NAMESPACE" ] || fail "Repository variable IMAGE_NAMESPACE is not set."
+          [ -n "$PUBLIC_ORIGIN" ] || fail "Repository variable PUBLIC_ORIGIN is not set."
+
+          # Same shape that deploy.sh accepts for PUBLIC_ORIGIN (no path).
+          origin_re='^https?://([A-Za-z0-9]([A-Za-z0-9.-]*[A-Za-z0-9])?|\[[0-9A-Fa-f:.]+\])(:[0-9]{1,5})?$'
+          [[ "$PUBLIC_ORIGIN" =~ $origin_re ]] ||
+            fail "PUBLIC_ORIGIN must be http(s)://<host>[:port] without a path."
+
+          # The checkout must be the commit the planner selected, and the
+          # image references must be the immutable ones derived from it.
+          head_sha="$(git rev-parse --verify 'HEAD^{commit}')"
+          [ "$head_sha" = "$SOURCE_REF" ] || fail "The checked-out commit differs from the planned commit."
+          [ "$RELEASE_TAG" = "sha-${head_sha:0:12}" ] || fail "The release tag does not match the commit."
+          [ "$BACKEND_IMAGE" = "${IMAGE_NAMESPACE}/gapfinder-api:${RELEASE_TAG}" ] ||
+            fail "Unexpected backend image reference."
+          [ "$FRONTEND_IMAGE" = "${IMAGE_NAMESPACE}/gapfinder-frontend:${RELEASE_TAG}" ] ||
+            fail "Unexpected frontend image reference."
+
+          # `latest` moves only when the planner found this commit at the tip
+          # of main. An empty value is ignored by the tags input.
+          backend_latest=""
+          frontend_latest=""
+          if [ "$PUBLISH_LATEST" = "true" ]; then
+            backend_latest="${IMAGE_NAMESPACE}/gapfinder-api:latest"
+            frontend_latest="${IMAGE_NAMESPACE}/gapfinder-frontend:latest"
+          fi
+
+          out registry_host "${IMAGE_NAMESPACE%%/*}"
+          out backend_latest "$backend_latest"
+          out frontend_latest "$frontend_latest"
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Log in to the image registry
+        uses: docker/login-action@v3
+        with:
+          registry: ${{ steps.prepare.outputs.registry_host }}
+          username: ${{ secrets.REGISTRY_USERNAME }}
+          password: ${{ secrets.REGISTRY_TOKEN }}
+
+      # provenance is disabled so that each tag is a plain single manifest
+      # that `docker pull` and `imagetools inspect` handle everywhere.
+      - name: Build and push backend image (runtime target)
+        id: backend
+        uses: docker/build-push-action@v6
         with:
           context: .
           file: Dockerfile
           target: runtime
           push: true
-          tags: ${{ steps.meta.outputs.tags }}
-          labels: |
-            org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
-            org.opencontainers.image.revision=${{ needs.plan.outputs.ref }}
-          cache-from: type=gha
-          cache-to: type=gha,mode=max
+          provenance: false
+          tags: |
+            ${{ needs.plan.outputs.backend_image }}
+            ${{ steps.prepare.outputs.backend_latest }}
+          cache-from: type=gha,scope=release-backend
+          cache-to: type=gha,mode=max,scope=release-backend
 
-  deploy:
-    name: Deploy to ${{ needs.plan.outputs.environment }}
-    needs: [plan, build-and-push]
+      # The Vite build bakes the public origin into the bundle.
+      - name: Build and push frontend image
+        id: frontend
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: frontend/Dockerfile
+          push: true
+          provenance: false
+          build-args: |
+            VITE_API_BASE_URL=${{ vars.PUBLIC_ORIGIN }}
+          tags: |
+            ${{ needs.plan.outputs.frontend_image }}
+            ${{ steps.prepare.outputs.frontend_latest }}
+          cache-from: type=gha,scope=release-frontend
+          cache-to: type=gha,mode=max,scope=release-frontend
+
+      - name: Summarize published images
+        env:
+          BACKEND_IMAGE: ${{ needs.plan.outputs.backend_image }}
+          FRONTEND_IMAGE: ${{ needs.plan.outputs.frontend_image }}
+          BACKEND_DIGEST: ${{ steps.backend.outputs.digest }}
+          FRONTEND_DIGEST: ${{ steps.frontend.outputs.digest }}
+          PUBLISH_LATEST: ${{ needs.plan.outputs.publish_latest }}
+        run: |
+          set -euo pipefail
+          {
+            echo "### Images published"
+            echo
+            echo "| Image | Reference | Digest |"
+            echo "| --- | --- | --- |"
+            echo "| Backend | \`${BACKEND_IMAGE}\` | \`${BACKEND_DIGEST}\` |"
+            echo "| Frontend | \`${FRONTEND_IMAGE}\` | \`${FRONTEND_DIGEST}\` |"
+            echo
+            echo "\`latest\` updated: ${PUBLISH_LATEST}"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  # Redeploy of an already published Release_Tag: nothing is built. Both image
+  # manifests must exist in the registry before any EC2 job is queued
+  # (requirements 4.2, 4.6). A missing manifest, bad credentials or a registry
+  # error fails this job, and the deploy job (task 12.1) needs it.
+  verify-release:
+    name: Verify release images
+    needs: plan
+    if: >-
+      needs.plan.outputs.should_deploy == 'true' &&
+      needs.plan.outputs.source_kind == 'release'
     runs-on: ubuntu-latest
-    timeout-minutes: 20
-    # Pending approval for "production" is configured on the environment.
-    environment:
-      name: ${{ needs.plan.outputs.environment }}
-      url: ${{ vars.HEALTH_URL }}
+    timeout-minutes: 10
     permissions:
       contents: read
-      packages: read
-    # One deployment per environment at a time; never cancel one half way.
+    outputs:
+      backend_image: ${{ needs.plan.outputs.backend_image }}
+      frontend_image: ${{ needs.plan.outputs.frontend_image }}
+      release_tag: ${{ needs.plan.outputs.release_tag }}
+    steps:
+      - name: Validate inputs and derive registry settings
+        id: prepare
+        env:
+          RELEASE_TAG: ${{ needs.plan.outputs.release_tag }}
+          BACKEND_IMAGE: ${{ needs.plan.outputs.backend_image }}
+          FRONTEND_IMAGE: ${{ needs.plan.outputs.frontend_image }}
+          IMAGE_NAMESPACE: ${{ vars.IMAGE_NAMESPACE }}
+          REGISTRY_USERNAME: ${{ secrets.REGISTRY_USERNAME }}
+          REGISTRY_TOKEN: ${{ secrets.REGISTRY_TOKEN }}
+        run: |
+          set -euo pipefail
+          set +x
+
+          out() { printf '%s=%s\n' "$1" "$2" >> "$GITHUB_OUTPUT"; }
+          fail() { echo "::error title=Release not verified::$1"; exit 1; }
+
+          [ -n "$REGISTRY_USERNAME" ] || fail "Secret REGISTRY_USERNAME is not set."
+          [ -n "$REGISTRY_TOKEN" ] || fail "Secret REGISTRY_TOKEN is not set."
+          [ -n "$IMAGE_NAMESPACE" ] || fail "Repository variable IMAGE_NAMESPACE is not set."
+
+          tag_re='^sha-[0-9a-f]{12}$'
+          [[ "$RELEASE_TAG" =~ $tag_re ]] || fail "The release tag is not a valid sha-<12 hex> tag."
+          [ "$BACKEND_IMAGE" = "${IMAGE_NAMESPACE}/gapfinder-api:${RELEASE_TAG}" ] ||
+            fail "Unexpected backend image reference."
+          [ "$FRONTEND_IMAGE" = "${IMAGE_NAMESPACE}/gapfinder-frontend:${RELEASE_TAG}" ] ||
+            fail "Unexpected frontend image reference."
+
+          out registry_host "${IMAGE_NAMESPACE%%/*}"
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Log in to the image registry
+        uses: docker/login-action@v3
+        with:
+          registry: ${{ steps.prepare.outputs.registry_host }}
+          username: ${{ secrets.REGISTRY_USERNAME }}
+          password: ${{ secrets.REGISTRY_TOKEN }}
+
+      - name: Verify both image manifests exist
+        env:
+          BACKEND_IMAGE: ${{ needs.plan.outputs.backend_image }}
+          FRONTEND_IMAGE: ${{ needs.plan.outputs.frontend_image }}
+        run: |
+          set -euo pipefail
+          set +x
+
+          missing=0
+          for image in "$BACKEND_IMAGE" "$FRONTEND_IMAGE"; do
+            if docker buildx imagetools inspect "$image" > /dev/null; then
+              echo "Found $image"
+            else
+              echo "::error title=Release image not found::Cannot inspect $image. Check the release tag, the registry credentials and that the image was published."
+              missing=1
+            fi
+          done
+          [ "$missing" -eq 0 ] || exit 1
+
+          {
+            echo "### Release images verified"
+            echo
+            echo "- Backend: \`${BACKEND_IMAGE}\`"
+            echo "- Frontend: \`${FRONTEND_IMAGE}\`"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  # The only job that runs on the EC2 self-hosted runner (requirement 3.4).
+  #
+  # Exactly one of build-and-push / verify-release runs for a given run (the
+  # other is skipped), so the job needs both, starts its `if:` with
+  # !cancelled() (a skipped need would otherwise skip this job), requires that
+  # neither failed or was cancelled, and requires that at least one succeeded.
+  # The trigger is checked again here (requirement 3.5): only CI success for a
+  # push to main of this repository, or a manual dispatch, can reach the host.
+  #
+  # Nothing in this job reads or prints .env.production. Untrusted and output
+  # values reach the shell only through env. Registry credentials are set only
+  # on the two steps that call the scripts, and the scripts pass the token to
+  # `docker login` on standard input. The deployment scripts write the run
+  # summary (release, images, migration, health and rollback result); no
+  # artifact is uploaded.
+  deploy:
+    name: Deploy to production
+    needs: [plan, build-and-push, verify-release]
+    if: >-
+      !cancelled() &&
+      needs.plan.result == 'success' &&
+      needs.plan.outputs.should_deploy == 'true' &&
+      needs.build-and-push.result != 'failure' &&
+      needs.build-and-push.result != 'cancelled' &&
+      needs.verify-release.result != 'failure' &&
+      needs.verify-release.result != 'cancelled' &&
+      (needs.build-and-push.result == 'success' ||
+       needs.verify-release.result == 'success') &&
+      (github.event_name == 'workflow_dispatch' ||
+       (github.event_name == 'workflow_run' &&
+        github.event.workflow_run.conclusion == 'success' &&
+        github.event.workflow_run.event == 'push' &&
+        github.event.workflow_run.head_branch == 'main' &&
+        github.event.workflow_run.head_repository.full_name == github.repository))
+    runs-on: [self-hosted, linux, x64, gapfinder-deploy]
+    timeout-minutes: 20
+    environment:
+      name: production
+      url: ${{ vars.PUBLIC_ORIGIN }}
+    # One production rollout at a time; a running rollout is never cancelled.
     concurrency:
-      group: deploy-${{ needs.plan.outputs.environment }}
+      group: gapfinder-production
       cancel-in-progress: false
+    permissions:
+      contents: read
     env:
-      IMAGE: ${{ needs.build-and-push.outputs.image }}
-      DEPLOY_HOST: ${{ secrets.DEPLOY_HOST }}
-      DEPLOY_USER: ${{ secrets.DEPLOY_USER }}
+      # Immutable references from whichever job ran (the other one is skipped
+      # and has empty outputs).
+      BACKEND_IMAGE: ${{ needs.build-and-push.outputs.backend_image || needs.verify-release.outputs.backend_image }}
+      FRONTEND_IMAGE: ${{ needs.build-and-push.outputs.frontend_image || needs.verify-release.outputs.frontend_image }}
+      RELEASE_TAG: ${{ needs.build-and-push.outputs.release_tag || needs.verify-release.outputs.release_tag }}
+      SOURCE_REF: ${{ needs.plan.outputs.source_ref }}
+      IMAGE_NAMESPACE: ${{ vars.IMAGE_NAMESPACE }}
       DEPLOY_PATH: ${{ vars.DEPLOY_PATH || '/opt/gapfinder' }}
     steps:
-      - name: Check deployment target
-        id: target
+      # Fail before the host is touched when an input is missing or malformed.
+      # Messages never echo the supplied values.
+      - name: Validate deployment inputs
         run: |
-          if [ -z "$DEPLOY_HOST" ] || [ -z "$DEPLOY_USER" ]; then
-            echo "::warning::DEPLOY_HOST / DEPLOY_USER are not configured for this environment; skipping the deployment."
-            echo "configured=false" >> "$GITHUB_OUTPUT"
-          else
-            echo "configured=true" >> "$GITHUB_OUTPUT"
-          fi
-
-      - uses: actions/checkout@v4
-        if: steps.target.outputs.configured == 'true'
-        with:
-          ref: ${{ needs.plan.outputs.ref }}
-
-      - name: Configure SSH
-        if: steps.target.outputs.configured == 'true'
-        env:
-          SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
-          KNOWN_HOSTS: ${{ secrets.DEPLOY_KNOWN_HOSTS }}
-        run: |
-          install -m 700 -d ~/.ssh
-          printf '%s\n' "$SSH_KEY" > ~/.ssh/deploy_key
-          chmod 600 ~/.ssh/deploy_key
-          printf '%s\n' "$KNOWN_HOSTS" > ~/.ssh/known_hosts
-          cat > ~/.ssh/config <<EOF
-          Host deploy-target
-            HostName $DEPLOY_HOST
-            User $DEPLOY_USER
-            IdentityFile ~/.ssh/deploy_key
-            IdentitiesOnly yes
-            StrictHostKeyChecking yes
-            ServerAliveInterval 30
-          EOF
-
-      - name: Upload compose file
-        if: steps.target.outputs.configured == 'true'
-        run: scp docker-compose.prod.yml "deploy-target:$DEPLOY_PATH/docker-compose.prod.yml"
-
-      - name: Deploy
-        if: steps.target.outputs.configured == 'true'
-        env:
-          REGISTRY_USER: ${{ github.actor }}
-          REGISTRY_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          # The token travels over stdin, not on a command line.
-          printf '%s' "$REGISTRY_TOKEN" | ssh deploy-target \
-            "docker login ghcr.io -u '$REGISTRY_USER' --password-stdin"
-
-          ssh deploy-target bash -s -- "$IMAGE" "$DEPLOY_PATH" <<'REMOTE'
           set -euo pipefail
-          IMAGE="$1"
-          cd "$2"
-          trap 'docker logout ghcr.io >/dev/null 2>&1 || true' EXIT
+          set +x
 
-          [ -f .env.production ] || { echo ".env.production not found in $2" >&2; exit 1; }
-          dc() { docker compose -f docker-compose.prod.yml --env-file .env.production "$@"; }
+          fail() { echo "::error title=Deployment not started::$1"; exit 1; }
 
-          PREVIOUS="$(cat .deployed_image 2>/dev/null || true)"
+          tag_re='^sha-[0-9a-f]{12}$'
+          sha40_re='^[0-9a-f]{40}$'
 
-          export GAPFINDER_IMAGE="$IMAGE"
-          dc pull api worker migrate
-          # `migrate` (alembic upgrade head) runs before api and worker start.
-          dc up -d --remove-orphans
-
-          # Wait for the API container health check (up to 5 minutes).
-          for i in $(seq 1 60); do
-            status="$(docker inspect -f '{{if .State.Health}}{{.State.Health.Status}}{{else}}none{{end}}' "$(dc ps -q api)" 2>/dev/null || echo unknown)"
-            echo "api health: $status ($i/60)"
-            [ "$status" = "healthy" ] && break
-            sleep 5
-          done
-
-          if [ "$status" != "healthy" ]; then
-            echo "Deployment of $IMAGE failed its health check." >&2
-            dc logs --tail 100 api migrate >&2 || true
-            if [ -n "$PREVIOUS" ]; then
-              echo "Rolling back to $PREVIOUS (database migrations are not reverted)." >&2
-              export GAPFINDER_IMAGE="$PREVIOUS"
-              dc up -d --remove-orphans
-            fi
-            exit 1
+          [ -n "$IMAGE_NAMESPACE" ] || fail "Repository variable IMAGE_NAMESPACE is not set."
+          if [ -z "$BACKEND_IMAGE" ] || [ -z "$FRONTEND_IMAGE" ] || [ -z "$RELEASE_TAG" ]; then
+            fail "The image build or verification job did not provide the image references."
           fi
+          [[ "$RELEASE_TAG" =~ $tag_re ]] || fail "The release tag is not a valid sha-<12 hex> tag."
+          [[ "$SOURCE_REF" =~ $sha40_re ]] || fail "The planned source commit is not a full commit SHA."
+          [ "$BACKEND_IMAGE" = "${IMAGE_NAMESPACE}/gapfinder-api:${RELEASE_TAG}" ] ||
+            fail "Unexpected backend image reference."
+          [ "$FRONTEND_IMAGE" = "${IMAGE_NAMESPACE}/gapfinder-frontend:${RELEASE_TAG}" ] ||
+            fail "Unexpected frontend image reference."
 
-          [ -n "$PREVIOUS" ] && echo "$PREVIOUS" > .previous_image
-          echo "$IMAGE" > .deployed_image
-          docker image prune -f >/dev/null 2>&1 || true
-          echo "Deployed $IMAGE"
-          REMOTE
+          # Same rules as deploy/scripts/lib.sh for the deployment directory.
+          case "$DEPLOY_PATH" in
+            /*) ;;
+            *) fail "Repository variable DEPLOY_PATH must be an absolute path." ;;
+          esac
+          case "$DEPLOY_PATH" in
+            *[!A-Za-z0-9._/-]* | *..*) fail "Repository variable DEPLOY_PATH contains unsupported characters." ;;
+          esac
+          [ -d "$DEPLOY_PATH" ] ||
+            fail "The deployment directory does not exist on the runner host. Run deploy/bootstrap-ec2.sh first."
 
-      - name: Public health check
-        if: steps.target.outputs.configured == 'true' && vars.HEALTH_URL != ''
-        run: curl --fail --silent --show-error --retry 10 --retry-delay 6 --retry-all-errors "${{ vars.HEALTH_URL }}"
+      # Only the compose file and the deployment scripts are needed on the
+      # host. The checkout is the commit the planner selected, so the scripts
+      # match the release being deployed.
+      - name: Check out the selected source
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.plan.outputs.source_ref }}
+          persist-credentials: false
+          sparse-checkout: |
+            docker-compose.prod.yml
+            deploy/scripts
+          sparse-checkout-cone-mode: false
+
+      # Copy into the deployment directory. .env.production is never touched.
+      # The scripts are run through bash, so mode 700 is enough.
+      - name: Install compose file and deployment scripts
+        run: |
+          set -euo pipefail
+          set +x
+          umask 077
+
+          install -m 600 docker-compose.prod.yml "$DEPLOY_PATH/docker-compose.prod.yml"
+          install -d -m 700 "$DEPLOY_PATH/scripts"
+          # Drop scripts of an earlier release so no stale file is executed.
+          find "$DEPLOY_PATH/scripts" -maxdepth 1 -type f -name '*.sh' -delete
+          install -m 700 -t "$DEPLOY_PATH/scripts" deploy/scripts/*.sh
+          echo "Installed docker-compose.prod.yml and $(find "$DEPLOY_PATH/scripts" -maxdepth 1 -type f -name '*.sh' | wc -l) scripts in the deployment directory."
+
+      # Checks .env.production (exists, readable, mode 600), Docker and the
+      # arguments, logs in to the registry (token on stdin) and pulls both
+      # exact images. No container or release record has changed at this point.
+      - name: Preflight, registry login and image pull
+        env:
+          REGISTRY_USERNAME: ${{ secrets.REGISTRY_USERNAME }}
+          REGISTRY_TOKEN: ${{ secrets.REGISTRY_TOKEN }}
+        run: |
+          set -euo pipefail
+          set +x
+          bash "$DEPLOY_PATH/scripts/preflight.sh" "$BACKEND_IMAGE" "$FRONTEND_IMAGE"
+
+      # Rolls out the stack, verifies container and public health, writes the
+      # release record and, on a post-migration failure, rolls back. The scripts
+      # append the result to the step summary.
+      - name: Deploy release
+        env:
+          REGISTRY_USERNAME: ${{ secrets.REGISTRY_USERNAME }}
+          REGISTRY_TOKEN: ${{ secrets.REGISTRY_TOKEN }}
+        run: |
+          set -euo pipefail
+          set +x
+
+          # Record the commit only when the release tag is derived from it.
+          GIT_SHA=""
+          if [ "$RELEASE_TAG" = "sha-${SOURCE_REF:0:12}" ]; then
+            GIT_SHA="$SOURCE_REF"
+          fi
+          export GIT_SHA
+
+          bash "$DEPLOY_PATH/scripts/deploy.sh" "$BACKEND_IMAGE" "$FRONTEND_IMAGE" "$RELEASE_TAG"
+
+  # Queue watchdog (requirements 3.6, 4.4). Starts together with `deploy`: it
+  # has the same prerequisites and the same `if:` condition, and it does not
+  # need `deploy`, so it runs while `deploy` waits for the EC2 runner.
+  #
+  # It polls the run's "Deploy to production" job every 30 seconds.
+  #   in_progress / completed  the runner took the job: the watchdog succeeds.
+  #   anything else            the job is still waiting. Time spent while a
+  #                            different run of this workflow has its own
+  #                            "Deploy to production" job in_progress is
+  #                            expected serialization (concurrency group
+  #                            gapfinder-production) and is not counted.
+  # Once 900 counted seconds pass with the job still unaccepted, the watchdog
+  # writes the summary, cancels the workflow run and fails.
+  #
+  # GitHub has no per-job cancel endpoint. The only way to stop a queued job is
+  # POST /repos/{owner}/{repo}/actions/runs/{run_id}/cancel, which cancels every
+  # job of the run that has not finished. A queued `deploy` job is cancelled
+  # and can never start afterwards, so the Compose stack is not changed. The
+  # run then ends as cancelled, and the watchdog job itself exits non-zero so
+  # that the failure is visible in the run. The watchdog re-reads the job status
+  # right before cancelling and never cancels when the job is in_progress or
+  # completed, or when the status could not be read.
+  #
+  # timeout-minutes is 45, not 20: while another deployment runs (up to its own
+  # 20 minute limit) the watchdog keeps waiting, and a 20 minute timeout would
+  # fail the run of a legitimately queued deployment. 45 covers 20 minutes of
+  # serialization plus the 15 minute budget with room for polling.
+  #
+  # The job uses no self-hosted runner, no checkout, no secret and no
+  # .env.production. Its token can only read and cancel Actions runs.
+  runner-watchdog:
+    name: Runner queue watchdog
+    needs: [plan, build-and-push, verify-release]
+    if: >-
+      !cancelled() &&
+      needs.plan.result == 'success' &&
+      needs.plan.outputs.should_deploy == 'true' &&
+      needs.build-and-push.result != 'failure' &&
+      needs.build-and-push.result != 'cancelled' &&
+      needs.verify-release.result != 'failure' &&
+      needs.verify-release.result != 'cancelled' &&
+      (needs.build-and-push.result == 'success' ||
+       needs.verify-release.result == 'success') &&
+      (github.event_name == 'workflow_dispatch' ||
+       (github.event_name == 'workflow_run' &&
+        github.event.workflow_run.conclusion == 'success' &&
+        github.event.workflow_run.event == 'push' &&
+        github.event.workflow_run.head_branch == 'main' &&
+        github.event.workflow_run.head_repository.full_name == github.repository))
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    # `actions: write` includes read access to runs and jobs (list jobs, list
+    # runs) and allows the run cancel call. Every other scope, including
+    # contents, is none.
+    permissions:
+      actions: write
+    steps:
+      - name: Wait for the EC2 runner to accept the deployment job
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          RUN_ID: ${{ github.run_id }}
+        run: |
+          set -euo pipefail
+          set +x
+
+          poll_seconds=30
+          budget_seconds=900
+          num_re='^[0-9]+$'
+
+          [[ "$RUN_ID" =~ $num_re ]] || { echo "::error title=Watchdog not started::Invalid run id."; exit 1; }
+
+          # Status of this run's deploy job: prints the status, or nothing when
+          # the job does not exist yet. The name must match the deploy job's
+          # `name:`. Non-zero exit means the API call failed.
+          deploy_job_status() {
+            local out
+            out="$(gh api --paginate "repos/${REPO}/actions/runs/${RUN_ID}/jobs?per_page=100" \
+              --jq '.jobs[] | select(.name == "Deploy to production") | .status')" || return 1
+            printf '%s\n' "$out" | head -n 1
+          }
+
+          # Exit 0: another run of this workflow is deploying right now.
+          # Exit 1: none. Exit 2: the API call failed (state unknown).
+          other_deployment_active() {
+            local workflow_id ids id found
+            workflow_id="$(gh api "repos/${REPO}/actions/runs/${RUN_ID}" --jq '.workflow_id')" || return 2
+            [[ "$workflow_id" =~ $num_re ]] || return 2
+            ids="$(gh api --paginate "repos/${REPO}/actions/workflows/${workflow_id}/runs?status=in_progress&per_page=100" \
+              --jq '.workflow_runs[].id')" || return 2
+            for id in $ids; do
+              [[ "$id" =~ $num_re ]] || continue
+              [ "$id" = "$RUN_ID" ] && continue
+              found="$(gh api --paginate "repos/${REPO}/actions/runs/${id}/jobs?per_page=100" \
+                --jq '.jobs[] | select(.name == "Deploy to production" and .status == "in_progress") | .id')" || return 2
+              [ -z "$found" ] || return 0
+            done
+            return 1
+          }
+
+          accepted() {
+            case "$1" in in_progress | completed) return 0 ;; *) return 1 ;; esac
+          }
+
+          waited=0
+          last=$SECONDS
+          while :; do
+            now=$SECONDS
+            delta=$((now - last))
+            last=$now
+
+            if status="$(deploy_job_status)"; then
+              if accepted "$status"; then
+                echo "::notice title=Runner accepted the deployment job::The deployment job is ${status} after ${waited}s of unblocked waiting."
+                echo "### Runner queue watchdog: deployment job accepted (${status})" >> "$GITHUB_STEP_SUMMARY"
+                exit 0
+              fi
+
+              # An unknown answer (API error) is treated as "blocked" so that a
+              # flaky API can never cause a cancellation.
+              blocked=1
+              if other_deployment_active; then
+                blocked=1
+              else
+                rc=$?
+                if [ "$rc" -eq 1 ]; then blocked=0; fi
+              fi
+
+              if [ "$blocked" -eq 0 ]; then
+                waited=$((waited + delta))
+              fi
+              shown="${status:-not created yet}"
+              [[ "$shown" =~ ^[a-z_]+$ || "$shown" == "not created yet" ]] || shown="unknown"
+              echo "Deployment job: ${shown}; blocked by another deployment: ${blocked}; unblocked wait: ${waited}s of ${budget_seconds}s."
+
+              if [ "$blocked" -eq 0 ] && [ "$waited" -ge "$budget_seconds" ]; then
+                # Confirm once more just before cancelling. Never cancel a job
+                # the runner has taken, or when the status cannot be read.
+                if final="$(deploy_job_status)"; then
+                  if accepted "$final"; then
+                    echo "::notice title=Runner accepted the deployment job::The job started just before the time limit; nothing is cancelled."
+                    echo "### Runner queue watchdog: deployment job accepted (${final})" >> "$GITHUB_STEP_SUMMARY"
+                    exit 0
+                  fi
+
+                  minutes=$((budget_seconds / 60))
+                  {
+                    echo "### Deployment cancelled: the EC2 runner did not accept the job"
+                    echo
+                    echo "The \`Deploy to production\` job was not picked up by a self-hosted runner within ${minutes} minutes, and no other production deployment was running."
+                    echo
+                    echo "- The workflow run is being cancelled, so the deployment job cannot start later."
+                    echo "- The Compose stack, release records and images on the host were not changed."
+                    echo "- Likely cause: the runner service is stopped, the host is offline, or the runner lacks the labels \`self-hosted\`, \`linux\`, \`x64\`, \`gapfinder-deploy\`."
+                    echo "- Fix: check the runner under Settings > Actions > Runners and \`systemctl status\` of the runner service on the host, then re-run the deployment."
+                  } >> "$GITHUB_STEP_SUMMARY"
+                  echo "::error title=EC2 runner did not accept the deployment::No runner accepted the deployment job within ${minutes} minutes. Cancelling the run; the host was not changed."
+
+                  cancelled=0
+                  for _ in 1 2 3; do
+                    if gh api --method POST "repos/${REPO}/actions/runs/${RUN_ID}/cancel" > /dev/null; then
+                      cancelled=1
+                      break
+                    fi
+                    sleep 5
+                  done
+                  if [ "$cancelled" -ne 1 ]; then
+                    echo "::error title=Run not cancelled::The cancel request failed. Cancel this run manually so the queued deployment cannot start later."
+                    echo "- **The cancel request failed. Cancel this run manually.**" >> "$GITHUB_STEP_SUMMARY"
+                  fi
+                  exit 1
+                fi
+              fi
+            else
+              echo "::warning title=Job status unavailable::Could not read the deployment job status; retrying."
+            fi
+
+            sleep "$poll_seconds"
+          done

@@ -5,6 +5,9 @@
 #   backend-test   pytest against a PostgreSQL + pgvector service
 #   frontend       type check, vitest and production build
 #   docker-build   builds the production image (no push; deploy.yml publishes it)
+#   deployment-config  validates the deployment assets: actionlint, shellcheck,
+#                  BATS, Compose, Nginx syntax (HTTP + HTTPS), frontend image
+#                  build and the build-context secret exclusion test
 #
 # No secrets are needed: the tests use throw-away credentials for the service
 # containers and never call an LLM provider.
@@ -200,7 +203,213 @@ jobs:
             gapfinder-api:ci \
             python -c "import backend.main; print('backend.main imported')"
 
+      # The production compose file has no build: blocks and requires both
+      # image variables, so dummy (never pulled) references are supplied.
       - name: Validate production compose file
+        env:
+          POSTGRES_PASSWORD: x
+          REDIS_PASSWORD: x
+          SECRET_KEY: x
+          CORS_ALLOWED_ORIGINS: https://app.example.com
+          GAPFINDER_IMAGE: registry.example.com/acme/gapfinder-api:sha-000000000000
+          GAPFINDER_FRONTEND_IMAGE: registry.example.com/acme/gapfinder-frontend:sha-000000000000
+        run: docker compose -f docker-compose.prod.yml config --quiet
+
+  # Validates everything the deployment needs that is not application code:
+  # workflows, shell scripts, the Compose file, the host Nginx site files and
+  # the two Docker build contexts. No secrets, no registry access, no push.
+  deployment-config:
+    name: Deployment configuration
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      # actionlint also runs shellcheck over the `run:` bodies. The image is
+      # pinned so a new actionlint release cannot break unrelated pull requests.
+      - name: actionlint (workflows)
+        run: >-
+          docker run --rm -v "$PWD:/repo:ro" -w /repo rhysd/actionlint:1.7.7 -color
+          .github/workflows/ci.yml .github/workflows/deploy.yml
+
+      # `-x -P SCRIPTDIR` lets shellcheck follow `. "$SCRIPT_DIR/lib.sh"` to the
+      # file next to the script that sources it.
+      - name: Shell scripts (bash -n and shellcheck)
         run: |
-          POSTGRES_PASSWORD=x REDIS_PASSWORD=x SECRET_KEY=x CORS_ALLOWED_ORIGINS=https://app.example.com \
-            docker compose -f docker-compose.prod.yml config --quiet
+          set -euo pipefail
+          shopt -s nullglob
+          scripts=(deploy/scripts/*.sh deploy/bootstrap-ec2.sh deploy/nginx/*.sh)
+          [ "${#scripts[@]}" -gt 0 ] || { echo "::error::No deployment scripts found."; exit 1; }
+          for script in "${scripts[@]}"; do
+            bash -n "$script"
+          done
+          shellcheck -x -P SCRIPTDIR "${scripts[@]}"
+
+      # The BATS suites under tests/deployment are optional. Skip without
+      # failing while none exist.
+      - name: BATS deployment tests
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          suites=(tests/deployment/*.bats)
+          if [ "${#suites[@]}" -eq 0 ]; then
+            echo "No tests/deployment/*.bats files found; skipping."
+            exit 0
+          fi
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends bats
+          bats --print-output-on-failure "${suites[@]}"
+
+      # Dummy values only. The second command proves the image variables are
+      # required: Compose must refuse to render without them.
+      - name: Compose file validation
+        env:
+          POSTGRES_PASSWORD: x
+          REDIS_PASSWORD: x
+          SECRET_KEY: x
+          CORS_ALLOWED_ORIGINS: https://app.example.com
+          GAPFINDER_IMAGE: registry.example.com/acme/gapfinder-api:sha-000000000000
+          GAPFINDER_FRONTEND_IMAGE: registry.example.com/acme/gapfinder-frontend:sha-000000000000
+        run: |
+          set -euo pipefail
+          docker compose -f docker-compose.prod.yml config --quiet
+          for var in GAPFINDER_IMAGE GAPFINDER_FRONTEND_IMAGE; do
+            if env -u "$var" docker compose -f docker-compose.prod.yml config --quiet 2> /dev/null; then
+              echo "::error::Compose rendered without $var; the variable must be required."
+              exit 1
+            fi
+          done
+
+      # `nginx -t` in a disposable container, once per site variant, with the
+      # shared snippets mounted where the site files include them from. The
+      # HTTPS site reads its certificate from the Let's Encrypt paths, so a
+      # throw-away self-signed certificate (one day, discarded with the
+      # temporary directory) is placed there.
+      - name: Nginx syntax (HTTP and HTTPS sites)
+        run: |
+          set -euo pipefail
+          tmp="$(mktemp -d)"
+          trap 'rm -rf "$tmp"' EXIT
+          live="$tmp/letsencrypt/live/app.example.com"
+          mkdir -p "$live"
+          openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj "/CN=app.example.com" \
+            -keyout "$live/privkey.pem" -out "$live/fullchain.pem"
+
+          nginx_image=nginx:1.27-alpine
+          snippets=(
+            -v "$PWD/deploy/nginx/security-headers.conf:/etc/nginx/snippets/gapfinder-security-headers.conf:ro"
+            -v "$PWD/deploy/nginx/proxy-headers.conf:/etc/nginx/snippets/gapfinder-proxy-headers.conf:ro"
+          )
+
+          echo "::group::HTTP site"
+          docker run --rm "${snippets[@]}" \
+            -v "$PWD/deploy/nginx/gapfinder-http.conf:/etc/nginx/conf.d/gapfinder.conf:ro" \
+            --entrypoint sh "$nginx_image" -c 'rm -f /etc/nginx/conf.d/default.conf && nginx -t'
+          echo "::endgroup::"
+
+          echo "::group::HTTPS site"
+          docker run --rm "${snippets[@]}" \
+            -v "$tmp/letsencrypt:/etc/letsencrypt:ro" \
+            -v "$PWD/deploy/nginx/gapfinder-https.conf:/etc/nginx/conf.d/gapfinder.conf:ro" \
+            --entrypoint sh "$nginx_image" -c 'rm -f /etc/nginx/conf.d/default.conf && nginx -t'
+          echo "::endgroup::"
+
+      - uses: docker/setup-buildx-action@v3
+
+      - name: Build frontend image
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: frontend/Dockerfile
+          push: false
+          load: true
+          tags: gapfinder-frontend:ci
+          build-args: |
+            VITE_API_BASE_URL=https://app.example.com
+          cache-from: type=gha,scope=ci-frontend
+          cache-to: type=gha,mode=max,scope=ci-frontend
+
+      # Sentinel files are planted in the ephemeral checkout, in the places a
+      # real host could hold them. The random values are generated here, are
+      # not secrets and are only used to find leaks.
+      - name: Plant sentinel secret files
+        run: |
+          set -euo pipefail
+          sentinel="gf-sentinel-$(openssl rand -hex 16)"
+          control="gf-control-$(openssl rand -hex 16)"
+          {
+            echo "SENTINEL=$sentinel"
+            echo "CONTROL=$control"
+          } >> "$GITHUB_ENV"
+
+          for file in \
+            .env .env.production deploy-key.pem id_rsa \
+            backend/.env.production alembic/server.key \
+            frontend/.env.production frontend/tls.pem frontend/id_ed25519 \
+            frontend-sdk/.env.production frontend-sdk/deploy.key; do
+            printf 'LEAKED=%s\n' "$sentinel" > "$file"
+          done
+          # Positive controls: ordinary files the contexts must still contain,
+          # so an empty or mis-resolved context cannot make the test pass.
+          for file in backend/ci_probe_control.dat frontend/ci_probe_control.dat frontend-sdk/ci_probe_control.dat; do
+            printf '%s\n' "$control" > "$file"
+          done
+
+      # Each probe applies the real ignore rules (the root .dockerignore for
+      # the backend, frontend/Dockerfile.dockerignore for the frontend) to the
+      # context, copies the context into a layer and fails when a sentinel is
+      # present or the control is missing. The probe Dockerfile lives outside
+      # the context and takes the ignore file from the same place Docker does.
+      - name: Build-context test (no env or key material in layers)
+        run: |
+          set -euo pipefail
+          probe_dockerfile() {
+            cat > "$1/Dockerfile" <<'EOF'
+          FROM alpine:3.20
+          ARG SENTINEL
+          ARG CONTROL
+          COPY . /ctx
+          RUN grep -rqF "$CONTROL" /ctx || { echo "Probe context does not contain the control file."; exit 1; }
+          RUN if grep -rlF "$SENTINEL" /ctx; then echo "Secret material reached the build context."; exit 1; fi
+          EOF
+          }
+
+          backend_probe="$RUNNER_TEMP/probe-backend"
+          frontend_probe="$RUNNER_TEMP/probe-frontend"
+          mkdir -p "$backend_probe" "$frontend_probe"
+          probe_dockerfile "$backend_probe"
+          probe_dockerfile "$frontend_probe"
+          cp frontend/Dockerfile.dockerignore "$frontend_probe/Dockerfile.dockerignore"
+
+          for probe in "$backend_probe" "$frontend_probe"; do
+            echo "::group::Context probe: ${probe##*/}"
+            docker buildx build --progress plain --no-cache --output type=cacheonly \
+              --build-arg "SENTINEL=$SENTINEL" --build-arg "CONTROL=$CONTROL" \
+              -f "$probe/Dockerfile" .
+            echo "::endgroup::"
+          done
+
+      # Rebuild the real frontend image with the sentinels present. Layers are
+      # reused when the context is unchanged, which is the expected result.
+      - name: Rebuild frontend image with sentinel files present
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: frontend/Dockerfile
+          push: false
+          load: true
+          tags: gapfinder-frontend:ci-sentinel
+          build-args: |
+            VITE_API_BASE_URL=https://app.example.com
+          cache-from: type=gha,scope=ci-frontend
+
+      - name: Check frontend image for sentinel content
+        run: |
+          set -euo pipefail
+          leaked="$(docker run --rm -e SENTINEL --entrypoint sh gapfinder-frontend:ci-sentinel \
+            -c 'grep -rlF "$SENTINEL" /etc /usr /var /opt /home /root 2> /dev/null || true')"
+          if [ -n "$leaked" ]; then
+            echo "::error::Sentinel secret content found in the frontend image: $leaked"
+            exit 1
+          fi
+          echo "No sentinel content in the frontend image."

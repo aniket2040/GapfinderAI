@@ -1,0 +1,69 @@
+# Frontend image build context. The build context is the repo root and this file
+# replaces the root .dockerignore for frontend/Dockerfile (BuildKit picks up
+# <Dockerfile>.dockerignore). The Dockerfile COPYs frontend-sdk/, frontend/package*.json,
+# frontend/ and frontend/nginx.conf, so only those two trees are allowed in.
+
+# Start from nothing, then allow only the two trees the build needs.
+**
+!frontend/**
+!frontend-sdk/**
+
+# --- Dependencies and build output (rebuilt inside the image) ---
+**/node_modules
+**/dist
+
+# --- Tests, coverage and reports ---
+frontend/tests
+frontend/coverage
+frontend/reports
+frontend/test-results
+frontend/playwright-report
+frontend/.vite
+frontend/.vitest
+frontend-sdk/coverage
+frontend-sdk/reports
+**/.vite
+**/.vitest
+
+# --- Logs and temporary verification output ---
+**/*.log
+**/*.err
+**/*.out
+**/*.tmp
+**/*.bak
+**/*.pid
+**/*.txt
+**/vt_*
+**/tsc_*
+**/ping.txt
+
+# --- Local env files, private keys and credentials ---
+**/.env
+**/.env.*
+**/*.pem
+**/*.key
+**/*.p8
+**/*.p12
+**/*.pfx
+**/*.crt
+**/*.cer
+**/*.jks
+**/*.keystore
+**/id_rsa*
+**/id_dsa*
+**/id_ecdsa*
+**/id_ed25519*
+**/*credentials*
+**/*secret*
+**/.netrc
+**/.npmrc
+**/.ssh
+**/.aws
+
+# --- Repo-level state that must never be in a context ---
+deploy
+.release
+.docker
+.github
+.git
+.kiro

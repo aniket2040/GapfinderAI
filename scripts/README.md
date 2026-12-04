@@ -30,8 +30,13 @@ SEED_ADMIN_EMAIL=admin@school.org scripts/seed.sh   # prompts for the password
 
 ## Updating
 
+Normal releases are deployed by the GitHub Actions workflow (see `docs/CICD.md`).
+For a manual update, point `GAPFINDER_IMAGE` and `GAPFINDER_FRONTEND_IMAGE` in
+`.env.production` at published `sha-<12>` images first (the compose file has no
+`build:` blocks):
+
 ```bash
-docker compose -f docker-compose.prod.yml --env-file .env.production build
+docker compose -f docker-compose.prod.yml --env-file .env.production pull api frontend
 scripts/migrate.sh --backup upgrade                 # backup, then migrate
 docker compose -f docker-compose.prod.yml --env-file .env.production up -d
 ```
