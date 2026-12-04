@@ -505,9 +505,9 @@ jobs:
     env:
       # Immutable references from whichever job ran (the other one is skipped
       # and has empty outputs).
-      BACKEND_IMAGE: ${{ needs.build-and-push.outputs.backend_image || needs.verify-release.outputs.backend_image }}
-      FRONTEND_IMAGE: ${{ needs.build-and-push.outputs.frontend_image || needs.verify-release.outputs.frontend_image }}
-      RELEASE_TAG: ${{ needs.build-and-push.outputs.release_tag || needs.verify-release.outputs.release_tag }}
+      BACKEND_IMAGE: ${{ needs.plan.outputs.backend_image }}
+      FRONTEND_IMAGE: ${{ needs.plan.outputs.frontend_image }}
+      RELEASE_TAG: ${{ needs.plan.outputs.release_tag }}
       SOURCE_REF: ${{ needs.plan.outputs.source_ref }}
       IMAGE_NAMESPACE: ${{ vars.IMAGE_NAMESPACE }}
       DEPLOY_PATH: ${{ vars.DEPLOY_PATH || '/opt/gapfinder' }}
