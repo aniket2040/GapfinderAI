@@ -403,11 +403,15 @@ jobs:
             VITE_API_BASE_URL=https://app.example.com
           cache-from: type=gha,scope=ci-frontend
 
+      # Regular files only. `grep -r` also opens symlinks, and nginx's
+      # /var/log/nginx/*.log point at /dev/stdout, so grep would block forever
+      # reading its own output pipe.
       - name: Check frontend image for sentinel content
+        timeout-minutes: 10
         run: |
           set -euo pipefail
           leaked="$(docker run --rm -e SENTINEL --entrypoint sh gapfinder-frontend:ci-sentinel \
-            -c 'grep -rlF "$SENTINEL" /etc /usr /var /opt /home /root 2> /dev/null || true')"
+            -c 'find /etc /usr /var /opt /home /root -xdev -type f -exec grep -lF "$SENTINEL" {} + 2> /dev/null || true')"
           if [ -n "$leaked" ]; then
             echo "::error::Sentinel secret content found in the frontend image: $leaked"
             exit 1
