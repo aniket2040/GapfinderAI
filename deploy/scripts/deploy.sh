@@ -366,6 +366,31 @@ deploy_on_exit() {
 
 # --- Verification and commit ------------------------------------------------
 
+# Remove sha-<12> images of this application that belong to neither the release
+# just deployed nor the previous one (kept for rollback). Docker lists Docker Hub
+# repositories without the docker.io/ prefix, so match on the repository name and
+# tag only. An image still used by a container is refused by Docker and skipped.
+# Never fails the deployment.
+gf_prune_old_releases() {
+  local prev_tag="" repo tag removed=0
+  prev_tag=$(gf_record read-previous release_tag 2>/dev/null) || prev_tag=""
+  while read -r repo tag; do
+    case "$repo" in
+      gapfinder-api|*/gapfinder-api|gapfinder-frontend|*/gapfinder-frontend) ;;
+      *) continue ;;
+    esac
+    [[ "$tag" =~ $GF_TAG_RE ]] || continue
+    if [ "$tag" = "$DEPLOY_TAG" ] || [ "$tag" = "$prev_tag" ]; then
+      continue
+    fi
+    if docker image rm "$repo:$tag" >/dev/null 2>&1; then
+      removed=$((removed + 1))
+      log "Removed old image $repo:$tag"
+    fi
+  done < <(docker image ls --format '{{.Repository}} {{.Tag}}' 2>/dev/null || true)
+  log "Old release cleanup finished; removed $removed image(s)."
+  return 0
+}
 # Container health, public readiness, release record, history and prune.
 # Returns 1 with DEPLOY_ERROR set on the first failure. Every command is
 # checked explicitly because this runs inside an `if`, where errexit is off.
@@ -388,6 +413,7 @@ deploy_verify_and_commit() {
   if ! docker image prune -f >/dev/null 2>&1; then
     warn "Pruning dangling images failed; continuing."
   fi
+  gf_prune_old_releases || warn "Removing old release images failed; continuing."
   return 0
 }
 
