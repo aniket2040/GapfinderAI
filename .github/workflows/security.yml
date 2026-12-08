@@ -120,7 +120,7 @@ jobs:
         with:
           fetch-depth: 0 # scan the whole history, not just the tip
 
-      - uses: gitleaks/gitleaks-action@v2
+      - uses: gitleaks/gitleaks-action@v3
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           # Only required for repositories owned by an organization:
