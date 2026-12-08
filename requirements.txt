@@ -68,7 +68,7 @@ pytest-asyncio==0.21.1
 pytest-cov==4.1.0
 httpx==0.25.2
 aiosqlite==0.22.1  # in-memory SQLite for auth integration tests
-moto[s3]==5.0.28  # in-memory S3 for file storage tests
+moto[s3]==5.2.6  # in-memory S3 for file storage tests
 
 # Development Tools
 black==23.12.0
